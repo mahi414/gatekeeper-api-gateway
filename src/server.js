@@ -2,6 +2,8 @@ const http = require("node:http");
 
 const { match } = require("./router/router");
 const { forward } = require("./proxy/forward");
+const { logger } = require("./config/logger");
+
 
 const PORT = 8080;
 
@@ -19,10 +21,13 @@ const server = http.createServer((req, res) => {
 
         return;
     }
-
+    
     // Find the matching backend route
     const route = match(req.url);
-  
+    
+    logger.info("req url", req.url);
+    logger.info("route", route);
+
     //  No matching route
     if (!route) {
         res.writeHead(404, {
@@ -41,13 +46,13 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-    console.log(`Gatekeeper running on port ${PORT}`);
+    logger.info(`Gatekeeper running on port ${PORT}`);
 });
 
 process.on("SIGINT", () => {
-    console.log("\nShutting down Gatekeeper...");
+    logger.info("\nShutting down Gatekeeper...");
 
     server.close(() => {
-        console.log("Gatekeeper stopped cleanly.");
+        logger.info("Gatekeeper stopped cleanly.");
     });
 });

@@ -1,6 +1,8 @@
 
 const http = require("node:http");
 
+const { logger } = require("../src/config/logger");
+
 // 1. Configuration
 const PORT = Number(process.env.PORT) || 4002;
 
@@ -78,7 +80,7 @@ const server = http.createServer(async (req, res) => {
 
 // 5. Start server
 server.listen(PORT, () => {
-    console.log(
+    logger.info(
         `Product Service running on port ${PORT} | Delay: ${DELAY_MS}ms | Failure: ${FAIL_MODE}`
     );
 });

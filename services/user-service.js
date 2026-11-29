@@ -1,10 +1,16 @@
 const http = require("node:http");
+
+const { logger } = require("../src/config/logger");
+
+
 const PORT = Number(process.env.PORT) || 4001;
+
 const server = http.createServer((req, res) => {
-    console.log("Request received");
-    console.log("Method:", req.method);
-    console.log("URL:", req.url);
-    console.log("Headers:", req.headers);
+    
+    logger.info("Method:", req.method);
+    logger.info("URL:", req.url);
+    logger.info("Headers:", req.headers);
+
     if (req.method === "GET" && req.url === "/users/101") {
 
    res.writeHead(200, {
@@ -30,5 +36,5 @@ const server = http.createServer((req, res) => {
     }
 });
 server.listen(PORT, () => {
-    console.log(`User Service running on port ${PORT}`);
+    logger.info(`User Service running on port ${PORT}`);
 });

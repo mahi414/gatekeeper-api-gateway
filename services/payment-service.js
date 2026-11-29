@@ -1,11 +1,13 @@
 
 const http = require("node:http");
 
+const { logger } = require("../src/config/logger");
+
 const PORT = Number(process.env.PORT) || 4003;
 
 const server = http.createServer((req, res) => {
-    console.log("Method:", req.method);
-    console.log("URL:", req.url);
+    logger.info("Method:", req.method);
+    logger.info("URL:", req.url);
 
     // Accept only POST /payments
     if (req.method === "POST" && req.url === "/payments") {
@@ -88,5 +90,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-    console.log(`Payment Service running on port ${PORT}`);
+    logger.info(`Payment Service running on port ${PORT}`);
 });

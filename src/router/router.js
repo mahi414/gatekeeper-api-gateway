@@ -53,6 +53,7 @@ function match(path) {
         const prefix = normalizePrefix(route.prefix);
 
         if (matchesPrefix(pathname, prefix)) {
+           
             const rewrittenPath = rewritePath(
                 pathname,
                 route.stripPrefix
@@ -62,6 +63,7 @@ function match(path) {
                 upstream: route.upstream,
                 rewrittenPath: rewrittenPath + query
             };
+
         }
     }
 
