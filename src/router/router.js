@@ -32,6 +32,7 @@ function rewritePath(pathname, stripPrefix) {
 }
 
 function match(path) {
+
     // Separate pathname from query parameters.
     const queryIndex = path.indexOf("?");
     const pathname = queryIndex === -1

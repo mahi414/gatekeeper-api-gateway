@@ -1,11 +1,12 @@
 const http = require("node:http");
 
-const { match } = require("../router/router");
-const { forward } = require("../proxy/forward");
+const { match } = require("./router/router");
+const { forward } = require("./proxy/forward");
 
 const PORT = 8080;
 
 const server = http.createServer((req, res) => {
+    
     // Gateway health check
     if (req.method === "GET" && req.url === "/health") {
         res.writeHead(200, {
@@ -21,8 +22,8 @@ const server = http.createServer((req, res) => {
 
     // Find the matching backend route
     const route = match(req.url);
-
-    // No matching route
+  
+    //  No matching route
     if (!route) {
         res.writeHead(404, {
             "Content-Type": "application/json"

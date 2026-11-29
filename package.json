@@ -6,7 +6,10 @@
   "scripts": {
     "test": "jest",
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js"
+    "dev": "node --watch src/server.js",
+    "user": "node services/user-service.js",
+    "payment": "node services/payment-service.js",
+    "product": "node services/product-service.js"
   },
   "keywords": [],
   "author": "",
