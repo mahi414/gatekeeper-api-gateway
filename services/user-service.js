@@ -11,6 +11,22 @@ const server = http.createServer((req, res) => {
     logger.info("URL:", req.url);
     logger.info("Headers:", req.headers);
 
+    // ROUTE 1: Echo endpoint for testing headers
+    if (req.method === "GET" && req.url === "/users/echo") {
+
+        res.writeHead(200, {
+            "Content-Type": "application/json"
+        });
+
+        res.end(JSON.stringify({
+            method: req.method,
+            url: req.url,
+            headers: req.headers
+        }));
+
+        return;
+    }
+
     if (req.method === "GET" && req.url === "/users/101") {
 
    res.writeHead(200, {
