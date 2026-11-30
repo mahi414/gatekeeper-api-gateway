@@ -27,7 +27,7 @@ const server = http.createServer((req, res) => {
     
     logger.info("req url", req.url);
     logger.info("route", route);
-    console.log("route",route);
+    logger.inf0("route",route);
 
     //  No matching route
     if (!route) {

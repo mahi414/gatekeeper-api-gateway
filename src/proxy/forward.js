@@ -2,9 +2,11 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const { stripHopByHopHeaders } = require("./headers");
 
+const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 5000;
+
 function forward(clientReq, clientRes, route) {
 
-    console.log("Forwarding request:", clientReq.method, clientReq.url);
+    logger.inf0("Forwarding request:", clientReq.method, clientReq.url);
 
     // 1. Build the complete upstream URL.
     const upstreamUrl = new URL(
@@ -50,7 +52,7 @@ function forward(clientReq, clientRes, route) {
                 upstreamRes.headers
             );
 
-            console.log("Backend responded:", upstreamRes.statusCode);
+            logger.inf0("Backend responded:", upstreamRes.statusCode);
 
             // 9. Send the cleaned response headers to the client.
             clientRes.writeHead(
@@ -63,15 +65,32 @@ function forward(clientReq, clientRes, route) {
         }
     );
 
+    // Timeout Handling
+    upstreamReq.setTimeout(UPSTREAM_TIMEOUT_MS, () => {
+        console.error("Upstream request timed out");
+
+        upstreamReq.destroy();
+
+        if (!clientRes.headersSent) {
+            clientRes.writeHead(504, {
+                "Content-Type": "application/json"
+            });
+
+            clientRes.end(JSON.stringify({
+                error: "Gateway Timeout"
+            }));
+        }
+        });
+
     // 11. Handle errors when connecting to the backend.
     upstreamReq.on("error", (error) => {
         console.error("Upstream request failed:", error.message);
 
 
-        console.log("Upstream error:", error.message);
-        console.log("Headers sent:", clientRes.headersSent);
+        logger.inf0("Upstream error:", error.message);
+        logger.inf0("Headers sent:", clientRes.headersSent);
 
-        
+
         if (!clientRes.headersSent) {
             clientRes.writeHead(502, {
                 "Content-Type": "application/json"
@@ -92,6 +111,7 @@ function forward(clientReq, clientRes, route) {
 
     clientRes.on("close", () => {
         if (!clientRes.writableEnded) {
+            logger.info("Client disconnected. Aborting upstream request.");
             upstreamReq.destroy();
         }
     });
