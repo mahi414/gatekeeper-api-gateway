@@ -6,7 +6,7 @@ const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 5000;
 
 function forward(clientReq, clientRes, route) {
 
-    logger.inf0("Forwarding request:", clientReq.method, clientReq.url);
+    logger.info("Forwarding request:", clientReq.method, clientReq.url);
 
     // 1. Build the complete upstream URL.
     const upstreamUrl = new URL(
@@ -52,7 +52,7 @@ function forward(clientReq, clientRes, route) {
                 upstreamRes.headers
             );
 
-            logger.inf0("Backend responded:", upstreamRes.statusCode);
+            logger.info("Backend responded:", upstreamRes.statusCode);
 
             // 9. Send the cleaned response headers to the client.
             clientRes.writeHead(
@@ -87,8 +87,8 @@ function forward(clientReq, clientRes, route) {
         console.error("Upstream request failed:", error.message);
 
 
-        logger.inf0("Upstream error:", error.message);
-        logger.inf0("Headers sent:", clientRes.headersSent);
+        logger.info("Upstream error:", error.message);
+        logger.info("Headers sent:", clientRes.headersSent);
 
 
         if (!clientRes.headersSent) {
