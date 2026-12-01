@@ -31,7 +31,7 @@ function rewritePath(pathname, stripPrefix) {
     return pathname;
 }
 
-function match(path) {
+function match(path , routeTable = routes) {
 
     // Separate pathname from query parameters.
     const queryIndex = path.indexOf("?");
@@ -44,9 +44,9 @@ function match(path) {
         : path.slice(queryIndex);
 
     // Sort routes from longest prefix to shortest prefix.
-    const sortedRoutes = [...routes].sort((a, b) => {
+    const sortedRoutes = [...routeTable].sort((a, b) => {
         return normalizePrefix(b.prefix).length -
-               normalizePrefix(a.prefix).length;
+           normalizePrefix(a.prefix).length;
     });
 
     for (const route of sortedRoutes) {
