@@ -1,6 +1,7 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { stripHopByHopHeaders } = require("./headers");
+const { logger } = require("../config/logger");
 
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 5000;
 
@@ -83,8 +84,11 @@ function forward(clientReq, clientRes, route) {
         });
 
     // 11. Handle errors when connecting to the backend.
+    // upstreamReq.on("error", (error) => {
+    //     logger.info("Upstream request failed:", error.message);
+
     upstreamReq.on("error", (error) => {
-        console.error("Upstream request failed:", error.message);
+        console.error("Upstream request failed:", error);
 
 
         logger.info("Upstream error:", error.message);
