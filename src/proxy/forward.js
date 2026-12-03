@@ -1,27 +1,91 @@
+
 const http = require("node:http");
 const crypto = require("node:crypto");
+
+const { getNextInstance } = require("../loadbalancer/roundRobin");
+const { getLeastConnectedInstance } = require("../loadbalancer/leastConnections");
 const { stripHopByHopHeaders } = require("./headers");
 const { logger } = require("../config/logger");
 
-const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 5000;
+const UPSTREAM_TIMEOUT_MS =
+    Number(process.env.UPSTREAM_TIMEOUT_MS) || 5000;
 
 function forward(clientReq, clientRes, route) {
 
     logger.info("Forwarding request:", clientReq.method, clientReq.url);
 
-    // 1. Build the complete upstream URL.
+    // ----------------------------------
+    // 1. Select backend instance
+    // ----------------------------------
+
+    let upstreamBase;
+    let releaseInstance = null;
+
+    if (route.instances) {
+
+        let selectedInstance;
+
+        if (route.strategy === "least-connections") {
+
+            const result = getLeastConnectedInstance(route.instances);
+
+            if (!result) {
+                clientRes.writeHead(503, {
+                    "Content-Type": "application/json"
+                });
+
+                clientRes.end(JSON.stringify({
+                    error: "No healthy backend instances available"
+                }));
+
+                return;
+            }
+
+            selectedInstance = result.instance;
+            releaseInstance = result.release;
+
+        } else {
+
+            selectedInstance = getNextInstance(route.instances);
+
+            if (!selectedInstance) {
+                clientRes.writeHead(503, {
+                    "Content-Type": "application/json"
+                });
+
+                clientRes.end(JSON.stringify({
+                    error: "No healthy backend instances available"
+                }));
+
+                return;
+            }
+        }
+
+        upstreamBase = selectedInstance.url;
+
+        logger.info("Selected backend:", selectedInstance.name);
+
+    } else {
+        upstreamBase = route.upstream;
+    }
+
+    // ----------------------------------
+    // 2. Build upstream URL
+    // ----------------------------------
+
     const upstreamUrl = new URL(
         route.rewrittenPath,
-        route.upstream
+        upstreamBase
     );
-    
-    // 2. Remove hop-by-hop headers from the incoming request.
+
+    // ----------------------------------
+    // 3. Prepare request headers
+    // ----------------------------------
+
     const headers = stripHopByHopHeaders(clientReq.headers);
 
-    // 3. Set Host to the upstream server.
     headers.host = upstreamUrl.host;
 
-    // 4. Add X-Forwarded-For.
     const clientIp = clientReq.socket.remoteAddress || "unknown";
 
     const existingForwardedFor = headers["x-forwarded-for"];
@@ -30,14 +94,34 @@ function forward(clientReq, clientRes, route) {
         ? `${existingForwardedFor}, ${clientIp}`
         : clientIp;
 
-    // 5. Add X-Forwarded-Proto.
     headers["x-forwarded-proto"] =
         clientReq.socket.encrypted ? "https" : "http";
 
-    // 6. Generate a unique request ID.
     headers["x-request-id"] = crypto.randomUUID();
 
-    // 7. Create a new HTTP request to the backend.
+    // ----------------------------------
+    // 4. Safe release function
+    // ----------------------------------
+
+    let released = false;
+
+    function releaseConnection() {
+        if (released) {
+            return;
+        }
+
+        released = true;
+
+        if (releaseInstance) {
+            releaseInstance();
+            logger.info("Backend connection released:", upstreamBase);
+        }
+    }
+
+    // ----------------------------------
+    // 5. Create upstream request
+    // ----------------------------------
+
     const upstreamReq = http.request(
         {
             hostname: upstreamUrl.hostname,
@@ -48,79 +132,98 @@ function forward(clientReq, clientRes, route) {
         },
         (upstreamRes) => {
 
-            // 8. Remove hop-by-hop headers from the backend response.
             const cleanResHeaders = stripHopByHopHeaders(
                 upstreamRes.headers
             );
 
             logger.info("Backend responded:", upstreamRes.statusCode);
 
-            // 9. Send the cleaned response headers to the client.
             clientRes.writeHead(
                 upstreamRes.statusCode || 502,
                 cleanResHeaders
             );
 
-            // 10. Stream the backend response to the client.
+            // Release when the upstream response ends.
+            upstreamRes.on("end", releaseConnection);
+
+            // Also release if the upstream response closes.
+            upstreamRes.on("close", releaseConnection);
+
+            upstreamRes.on("error", releaseConnection);
+
             upstreamRes.pipe(clientRes);
         }
     );
 
-    // Timeout Handling
+    // ----------------------------------
+    // 6. Upstream timeout
+    // ----------------------------------
+
     upstreamReq.setTimeout(UPSTREAM_TIMEOUT_MS, () => {
-        console.error("Upstream request timed out");
 
-        upstreamReq.destroy();
+        logger.error("Upstream request timed out");
 
-        if (!clientRes.headersSent) {
-            clientRes.writeHead(504, {
-                "Content-Type": "application/json"
-            });
+        releaseConnection();
 
-            clientRes.end(JSON.stringify({
-                error: "Gateway Timeout"
-            }));
-        }
-        });
+        upstreamReq.destroy(new Error("Upstream timeout"));
+    });
 
-    // 11. Handle errors when connecting to the backend.
-    // upstreamReq.on("error", (error) => {
-    //     logger.info("Upstream request failed:", error.message);
+    // ----------------------------------
+    // 7. Upstream errors
+    // ----------------------------------
 
     upstreamReq.on("error", (error) => {
-        console.error("Upstream request failed:", error);
 
+        logger.error("Upstream request failed:", error.message);
 
-        logger.info("Upstream error:", error.message);
-        logger.info("Headers sent:", clientRes.headersSent);
+        releaseConnection();
 
+        if (!clientRes.headersSent && !clientRes.destroyed) {
 
-        if (!clientRes.headersSent) {
-            clientRes.writeHead(502, {
+            const isTimeout = error.message === "Upstream timeout";
+
+            clientRes.writeHead(isTimeout ? 504 : 502, {
                 "Content-Type": "application/json"
             });
 
             clientRes.end(JSON.stringify({
-                error: "Bad Gateway"
+                error: isTimeout ? "Gateway Timeout" : "Bad Gateway"
             }));
-        } else {
+
+        } else if (!clientRes.destroyed) {
             clientRes.destroy();
         }
     });
 
-    // 12. If the client disconnects, stop the upstream request.
+    // ----------------------------------
+    // 8. Client disconnect
+    // ----------------------------------
+
     clientReq.on("aborted", () => {
+
+        logger.info("Client aborted request");
+
+        releaseConnection();
+
         upstreamReq.destroy();
     });
 
     clientRes.on("close", () => {
+
         if (!clientRes.writableEnded) {
-            logger.info("Client disconnected. Aborting upstream request.");
+
+            logger.info("Client disconnected");
+
+            releaseConnection();
+
             upstreamReq.destroy();
         }
     });
 
-    // 13. Stream the original request body to the backend.
+    // ----------------------------------
+    // 9. Forward request body
+    // ----------------------------------
+
     clientReq.pipe(upstreamReq);
 }
 
