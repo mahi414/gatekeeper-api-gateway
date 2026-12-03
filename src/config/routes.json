@@ -1,22 +1,91 @@
+
 [
-    {
-        "prefix": "/api/users",
-        "upstream": "http://localhost:4001",
-        "stripPrefix": "/api"
-    },
-    {
-        "prefix": "/api/products",
-        "upstream": "http://localhost:4002",
-        "stripPrefix": "/api"
-    },
-    {
-        "prefix": "/api/payments",
-        "upstream": "http://localhost:4003",
-        "stripPrefix": "/api"
-    },
-    {
-        "prefix": "/api/users/admin",
-        "upstream": "http://localhost:4004",
-        "stripPrefix": "/api"
-    }
+  {
+    "prefix": "/api/users",
+    "strategy": "least-connections",
+    "instances": [
+      {
+        "name": "A",
+        "url": "http://localhost:4001",
+        "healthy": true
+      },
+      {
+        "name": "B",
+        "url": "http://localhost:4004",
+        "healthy": true
+      },
+      {
+        "name": "C",
+        "url": "http://localhost:4005",
+        "healthy": true
+      }
+    ],
+    "stripPrefix": "/api"
+  },
+  {
+    "prefix": "/api/products",
+    "strategy": "least-connections",
+    "instances": [
+      {
+        "name": "D",
+        "url": "http://localhost:4002",
+        "healthy": true
+      },
+      {
+        "name": "E",
+        "url": "http://localhost:4006",
+        "healthy": true
+      },
+      {
+        "name": "F",
+        "url": "http://localhost:4007",
+        "healthy": true
+      }
+    ],
+    "stripPrefix": "/api"
+  },
+  {
+    "prefix": "/api/payments",
+    "strategy": "least-connections",
+    "instances": [
+      {
+        "name": "G",
+        "url": "http://localhost:4008",
+        "healthy": true
+      },
+      {
+        "name": "H",
+        "url": "http://localhost:4009",
+        "healthy": true
+      },
+      {
+        "name": "I",
+        "url": "http://localhost:4010",
+        "healthy": true
+      }
+    ],
+    "stripPrefix": "/api"
+  },
+  {
+    "prefix": "/api/users/admin",
+    "strategy": "least-connections",
+    "instances": [
+      {
+        "name": "J",
+        "url": "http://localhost:4011",
+        "healthy": true
+      },
+      {
+        "name": "K",
+        "url": "http://localhost:4012",
+        "healthy": true
+      },
+      {
+        "name": "L",
+        "url": "http://localhost:4013",
+        "healthy": true
+      }
+    ],
+    "stripPrefix": "/api"
+  }
 ]

@@ -61,6 +61,7 @@ function match(path , routeTable = routes) {
 
             return {
                 upstream: route.upstream,
+                 instances: route.instances,
                 rewrittenPath: rewrittenPath + query
             };
 
