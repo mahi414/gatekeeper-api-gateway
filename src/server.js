@@ -3,6 +3,8 @@ const http = require("node:http");
 const { match } = require("./router/router");
 const { forward } = require("./proxy/forward");
 const { logger } = require("./config/logger");
+const { function1, function2 } = require("./middleware/index");
+
 
 const routes = require("./config/routes.json");
 
@@ -34,14 +36,19 @@ function createServer() {
             res.writeHead(404, {
                 "Content-Type": "application/json"
             });
-await pool.close()
 
+            
             res.end(JSON.stringify({
                 error: "Route not found"
             }));
 
             return;
         }
+
+        const ctx = {req, res};
+
+        function1();
+        function2();
 
         // Forward the request
         forward(req, res, route);
