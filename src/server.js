@@ -7,8 +7,6 @@ const { runMiddlewares } = require("./middleware/index");
 
 const routes = require("./config/routes.json");
 
-const { startHealthChecker } = require("./loadbalancer/healthChecker");
-
 const PORT = 8000;
 
 // Creates and returns the server, but does not start listening.
@@ -41,6 +39,7 @@ function createServer() {
         res.end(
           JSON.stringify({
             error: "Internal Server Error",
+            message: error.message,
           }),
         );
 
@@ -76,8 +75,6 @@ function createServer() {
 // Start the server only when this file is run directly.
 if (require.main === module) {
   const server = createServer();
-
-  startHealthChecker(routes);
 
   server.listen(PORT, () => {
     console.log(`Gatekeeper running on port ${PORT}`);
