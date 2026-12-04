@@ -1,13 +1,15 @@
-const { logger }  = require("../config/logger")
+const { compose } = require("./compose");
 
-function function1(req, res){
-    logger.info("req received in middleware1");
-     req.next();
-}
+// Import middleware implementations here.
+const { requestLogger } = require("./implementations/requestLogger");
 
-function function2(req, res){
-    logger.info("req received in middleware2");
-   req.next();
-}
+// Middleware execution order matters.
+const middlewares = [
+  requestLogger,
 
-module.exports = { function1, function2 };
+  // Add new middleware here.
+];
+
+const runMiddlewares = compose(middlewares);
+
+module.exports = { runMiddlewares };
