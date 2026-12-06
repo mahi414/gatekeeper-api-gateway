@@ -4,8 +4,11 @@ const { match } = require("./router/router");
 const { forward } = require("./proxy/forward");
 const { logger } = require("./config/logger");
 const { runMiddlewares } = require("./middleware/index");
+const { authorization } = require("./middleware/./implementations/authorization");
 
 const routes = require("./config/routes.json");
+
+require("dotenv").config();
 
 const PORT = 8000;
 
@@ -27,6 +30,28 @@ function createServer() {
       return;
     }
 
+    // Find the matching backend route
+      const route = match(req.url);
+
+    // No matching route
+    if (!route) {
+        res.writeHead(404, {
+          "Content-Type": "application/json",
+        });
+
+        res.end(
+          JSON.stringify({
+            error: "Route not found",
+          }),
+        );
+
+        return;
+    }
+
+    req.route = route;
+
+
+
     // Execute registered middleware
     runMiddlewares(req, res, (error) => {
       if (error) {
@@ -45,29 +70,12 @@ function createServer() {
 
         return;
       }
-
-      // Find the matching backend route
-      const route = match(req.url);
-
-      // No matching route
-      if (!route) {
-        res.writeHead(404, {
-          "Content-Type": "application/json",
-        });
-
-        res.end(
-          JSON.stringify({
-            error: "Route not found",
-          }),
-        );
-
-        return;
-      }
-
-      // Forward the request
+      
+      // Authentication successful
       forward(req, res, route);
+
+      });
     });
-  });
 
   return server;
 }

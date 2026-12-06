@@ -9,6 +9,14 @@ function forward(clientReq, clientRes, route) {
   // Copy the incoming request headers.
   const headers = { ...clientReq.headers };
 
+  // Remove client-supplied identity header
+  delete headers["x-user-id"];
+
+  // Add trusted identity from verified JWT
+  if (clientReq.user) {
+      headers["x-user-id"] = String(clientReq.user.id);
+  }
+
   // The upstream should see its own Host, not localhost:8080.
   headers.host = upstreamUrl.host;
 
