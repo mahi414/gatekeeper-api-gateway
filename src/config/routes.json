@@ -3,13 +3,13 @@
         "prefix": "/api/users",
         "upstream": "http://localhost:4001",
         "stripPrefix": "/api",
-        "public": true
+        "public": false
     },
     {
         "prefix": "/api/products",
         "upstream": "http://localhost:4002",
         "stripPrefix": "/api",
-        "public": false
+        "public": true
     },
     {
         "prefix": "/api/payments",
