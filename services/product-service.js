@@ -14,14 +14,28 @@ const server = http.createServer((req, res) => {
 
     console.log("path :",url.pathname);
 
-    if(req.method === "GET" && url.pathname.startsWith("/products/getAllProducts") ){
+    if (
+    req.method === "GET" &&
+    url.pathname.startsWith("/products/getAllProducts")
+) {
+
+    // Simulate upstream failure.
+    if (process.env.FAIL_MODE === "true") {
+        res.writeHead(500, {
+            "Content-Type": "application/json"
+        });
+
+        return res.end(JSON.stringify({
+            error: "Product service failure"
+        }));
+    }
 
         res.writeHead(200, {
             "Content-Type": "application/json"
-         });
+        });
 
-         return res.end(JSON.stringify(productList));
-    }
+        return res.end(JSON.stringify(productList));
+    } 
 
     // GET /products/:id
     else if (req.method === "GET" && url.pathname.startsWith("/products/")) {

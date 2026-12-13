@@ -1,5 +1,7 @@
 const { RateLimiter } = require('limiter');
 
+const { rateLimitedRequests } = require("../../monitoring/metrics");
+
 // Store a separate rate limiter for each client IP
 const clients = new Map();
 
@@ -38,7 +40,8 @@ function rateLimiter(req, res, next) {
             1,
             Math.ceil(limiter.getWaitTime(1) / 1000)
         );
-
+          
+        rateLimitedRequests.inc();
         // Send 429 Too Many Requests response
         res.writeHead(429, {
             'Content-Type': 'application/json',

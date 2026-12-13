@@ -27,19 +27,30 @@ const server = http.createServer((req, res) => {
         return;
     }
 
-    if (req.method === "GET" && req.url === "/users/101") {
+   if (req.method === "GET" && req.url === "/users/101") {
 
-   res.writeHead(200, {
-    "Content-Type": "application/json"
-    });
+    // Simulate user service failure
+    if (process.env.FAIL_MODE === "true") {
+        res.writeHead(500, {
+            "Content-Type": "application/json"
+        });
 
-    res.end(JSON.stringify({
-        id: 101,
-        name: "Mahi",
-        servedBy: PORT
-    }));
+        return res.end(JSON.stringify({
+                error: "User service failure"
+            }));
+        }
 
-    } else {
+        res.writeHead(200, {
+            "Content-Type": "application/json"
+        });
+
+        res.end(JSON.stringify({
+            id: 102,
+            name: "Mahi",
+            servedBy: PORT
+        }));
+    }
+    else {
 
         res.writeHead(404, {
             "Content-Type": "application/json"

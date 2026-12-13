@@ -9,6 +9,16 @@ const server = http.createServer((req, res) => {
     logger.info("Method:", req.method);
     logger.info("URL:", req.url);
 
+    if (process.env.FAIL_MODE === "true") {
+        res.writeHead(500, {
+            "Content-Type": "application/json"
+        });
+
+        return res.end(JSON.stringify({
+            error: "Payment service temporarily unavailable"
+        }));
+    }
+
     // Accept only POST /payments
     if (req.method === "POST" && req.url === "/payments") {
 
