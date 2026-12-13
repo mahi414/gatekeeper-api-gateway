@@ -47,7 +47,8 @@ beforeAll(async () => {
             {
                 prefix: "/api/users",
                 upstream: backendUrl,
-                stripPrefix: "/api"
+                stripPrefix: "/api",
+                public: true
             }
         ]
     });
@@ -72,8 +73,7 @@ test("forwards a user request to the backend", async () => {
 
     expect(body).toEqual({
         id: 101,
-        name: "Mahi",
-        servedBy: 4001
+        name: "Mahi"
     });
 });
 

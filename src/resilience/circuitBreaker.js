@@ -3,11 +3,34 @@ const CircuitBreaker = require("opossum");
 
 const breakers = new Map();
 
-function getBreaker(instanceName, action) {
+/**
+ * Retrieve or create a persistent CircuitBreaker keyed by instance URL/name,
+ * keeping `instance.healthy` synchronized with breaker state transitions.
+ * @param {string | { name?: string, url?: string, healthy?: boolean }} instanceOrName
+ * @param {Function} action
+ * @param {{ name?: string, url?: string, healthy?: boolean }} [instanceObj]
+ * @returns {CircuitBreaker}
+ */
+function getBreaker(instanceOrName, action, instanceObj) {
+    const instance =
+        instanceObj ??
+        (instanceOrName && typeof instanceOrName === "object"
+            ? instanceOrName
+            : null);
 
-    // Reuse existing breaker.
+    const instanceName =
+        typeof instanceOrName === "string"
+            ? instanceOrName
+            : instance?.url || instance?.name;
+
+    // Reuse existing breaker and refresh the tracked instance reference without
+    // attaching duplicate listeners.
     if (breakers.has(instanceName)) {
-        return breakers.get(instanceName);
+        const entry = breakers.get(instanceName);
+        if (instance) {
+            entry.instance = instance;
+        }
+        return entry.breaker;
     }
 
     const breaker = new CircuitBreaker(action, {
@@ -17,15 +40,26 @@ function getBreaker(instanceName, action) {
         volumeThreshold: 4
     });
 
+    const entry = { breaker, instance };
+
     breaker.on("open", () => {
+        if (entry.instance) {
+            entry.instance.healthy = false;
+        }
         console.log(`${instanceName}: Circuit OPEN`);
     });
 
     breaker.on("halfOpen", () => {
+        if (entry.instance) {
+            entry.instance.healthy = true;
+        }
         console.log(`${instanceName}: Circuit HALF-OPEN`);
     });
 
     breaker.on("close", () => {
+        if (entry.instance) {
+            entry.instance.healthy = true;
+        }
         console.log(`${instanceName}: Circuit CLOSED`);
     });
 
@@ -37,7 +71,7 @@ function getBreaker(instanceName, action) {
         console.log("Percentage:", breaker.stats.percentiles);
     });
 
-    breakers.set(instanceName, breaker);
+    breakers.set(instanceName, entry);
 
     return breaker;
 }

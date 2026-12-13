@@ -22,8 +22,9 @@ require("dotenv").config();
 const PORT = 8000;
 
 // Creates and returns the server, but does not start listening.
-function createServer() {
-  
+function createServer(options = {}) {
+  const routeTable = options.routes;
+
   const server = http.createServer( async (req, res) => {
 
    const startTime = performance.now();
@@ -77,7 +78,7 @@ function createServer() {
     }
 
     // Find the matching backend route
-    const route = match(req.url);
+    const route = match(req.url, routeTable);
 
     console.log("route :",route);
 

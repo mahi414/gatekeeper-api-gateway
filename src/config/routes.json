@@ -2,12 +2,22 @@
     {
         "prefix": "/api/users",
         "upstream": "http://localhost:4001",
+        "strategy": "round-robin",
+        "instances": [
+            "http://localhost:4001",
+            "http://localhost:4011"
+        ],
         "stripPrefix": "/api",
         "public": false
     },
     {
         "prefix": "/api/products",
         "upstream": "http://localhost:4002",
+        "strategy": "least-connections",
+        "instances": [
+            "http://localhost:4002",
+            "http://localhost:4012"
+        ],
         "stripPrefix": "/api",
         "public": true
     },

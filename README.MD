@@ -5,10 +5,13 @@ between clients and backend services. Gatekeeper provides a single entry
 point for routing requests, applying middleware, forwarding traffic, and
 observing request behavior.
 
-> **Project status:** Core gateway, middleware, circuit breaker,
-> metrics, and Docker-based monitoring are implemented. Caching and load
-> balancing are intentionally left as future-work sections in this
+> **Project status:** Core gateway, middleware, load balancing,
+> per-instance circuit breakers, metrics, and Docker-based monitoring
+> are implemented. Caching is intentionally left as future work in this
 > README.
+
+For internal design details, state management, and architectural
+trade-offs, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Table of Contents
 
@@ -47,21 +50,20 @@ limiting, fault tolerance, observability, and performance testing.
                               |
                     Route matching / middleware
                               |
-             +----------------+----------------+
-             |                |                |
-             v                v                v
-       User Service     Product Service   Payment Service
-       localhost:4001   localhost:4002    localhost:4003
-             |
-             v
-       Prometheus metrics endpoint
-          /metrics
-             |
-             v
-        Prometheus (Docker)
-             |
-             v
-         Grafana (Docker)
+                Load Balancer + Circuit Breakers
+              (Round-Robin / Least-Connections)
+                              |
+       +----------------------+----------------------+
+       |                      |                      |
+       v                      v                      v
+  User Service          Product Service       Payment Service
+  :4001, :4011          :4002, :4012               :4003
+       |
+       v
+  Prometheus metrics endpoint (/metrics)
+       |
+       v
+  Prometheus (Docker) ---> Grafana (Docker)
 ```
 
 Gatekeeper currently runs directly on the host machine. Prometheus and
@@ -174,9 +176,27 @@ than around unrelated gateway operations.
 ```
 ### 8. Load Balancing
 
-```{=html}
-<!-- Intentionally left for future implementation details, as requested. -->
-```
+-   Distributes traffic across multiple upstream instances configured
+    per route in `src/config/routes.json` (with fallback to a single
+    `upstream` entry for single-instance routes).
+-   Supports two selection strategies:
+    -   **Round-Robin** (`src/load-balancer/roundRobin.js`): cycles evenly
+        across healthy instances with independent per-pool cursors.
+    -   **Least-Connections** (`src/load-balancer/leastConnections.js`):
+        selects the healthy instance with the lowest `activeConnections`
+        count and decrements via an idempotent `release()` callback on
+        completion or failure.
+-   Default route configuration:
+    -   `/api/users` (`round-robin`): `http://localhost:4001`,
+        `http://localhost:4011`
+    -   `/api/products` (`least-connections`): `http://localhost:4002`,
+        `http://localhost:4012`
+-   Health-aware failover: each instance has its own Opossum circuit
+    breaker keyed by instance URL; opening a breaker marks
+    `instance.healthy = false` so subsequent requests route to remaining
+    healthy instances.
+-   If no healthy instances remain for a route, Gatekeeper immediately
+    returns HTTP `503 Service Unavailable` with `Retry-After: 5`.
 ## Request Lifecycle
 
 1.  A client sends an HTTP request to Gatekeeper on port `8000`.
@@ -203,24 +223,52 @@ implementation. Exact filenames may differ as the project evolves.
 
 ``` text
 gatekeeper/
+├── docs/
+│   ├── ARCHITECTURE.md
+│   └── Gatekeeper Developer Guide.docx
 ├── src/
+│   ├── config/
+│   │   ├── index.js
+│   │   ├── logger.js
+│   │   ├── rateLimit.js
+│   │   └── routes.json
+│   ├── load-balancer/
+│   │   ├── leastConnections.js
+│   │   └── roundRobin.js
 │   ├── middleware/
+│   │   ├── compose.js
+│   │   ├── index.js
 │   │   └── implementations/
+│   │       ├── authorization.js
+│   │       ├── ratelimiter.js
+│   │       └── requestLogger.js
 │   ├── monitoring/
 │   │   └── metrics.js
+│   ├── proxy/
+│   │   ├── forward.js
+│   │   └── headers.js
+│   ├── resilience/
+│   │   └── circuitBreaker.js
 │   ├── router/
-│   ├── server.js
-│   └── ...
+│   │   └── router.js
+│   └── server.js
 ├── services/
 │   ├── user-service.js
 │   ├── product-service.js
 │   └── payment-service.js
+├── tests/
+│   ├── integration/
+│   │   ├── loadBalancer.test.js
+│   │   └── proxy.test.js
+│   ├── leastConnections.test.js
+│   ├── roundRobin.test.js
+│   └── router.test.js
 ├── monitoring/
 │   └── prometheus.yml
 ├── k6/
 │   └── load-test.js
 ├── docker-compose.yml
-└── README.md
+└── README.MD
 ```
 
 ## Monitoring and Metrics
@@ -288,7 +336,25 @@ Useful local URLs:
 
 ## Testing and Benchmarking
 
-### 1. Manual API testing
+### 1. Automated Jest Unit & Integration Tests
+
+Run the unit and integration test suite with:
+
+``` bash
+npm test
+```
+
+This runs:
+
+-   Unit tests for routing (`tests/router.test.js`), round-robin
+    selection (`tests/roundRobin.test.js`), and least-connections
+    tracking (`tests/leastConnections.test.js`).
+-   Integration tests using live `node:http` upstream servers for HTTP
+    forwarding (`tests/integration/proxy.test.js`) and round-robin
+    distribution, least-connections concurrency routing, and circuit
+    breaker failover (`tests/integration/loadBalancer.test.js`).
+
+### 2. Manual API testing
 
 Requests were sent through Gatekeeper using Postman and `curl`, rather
 than calling backend services directly.
@@ -319,7 +385,7 @@ The following request types were exercised:
                                        configured limit is exceeded
   ------------------------------------------------------------------------
 
-### 2. Circuit breaker testing
+### 3. Circuit breaker testing
 
 The product service supports a failure mode through its `FAIL_MODE`
 environment variable. This was used to simulate upstream failures and
@@ -333,7 +399,7 @@ Testing included:
 -   Checking that the gateway can fail fast when the breaker is open.
 -   Checking the recovery/probe behavior through the half-open state.
 
-### 3. Prometheus and Grafana testing
+### 4. Prometheus and Grafana testing
 
 -   Verified that the gateway's `/metrics` endpoint returned
     Prometheus-formatted metrics.
@@ -345,7 +411,7 @@ Testing included:
     p50/p95/p99 latency, and cache hit/miss rates.
 -   Generated traffic and observed changes in the Grafana dashboard.
 
-### 4. k6 load testing
+### 5. k6 load testing
 
 k6 was used to generate virtual-user traffic against the gateway.
 
@@ -423,8 +489,26 @@ control.
 
 ### 3. Start backend services
 
-Use the project's npm scripts to start the user, product, and payment
-services in separate terminals.
+Use the project's npm scripts to start the primary user (`4001`),
+product (`4002`), and payment (`4003`) services in separate terminals:
+
+``` bash
+npm run user
+npm run product
+npm run payment
+```
+
+To exercise multi-instance load balancing and circuit-breaker failover,
+start secondary instances on the configured ports:
+
+``` bash
+PORT=4011 npm run user
+PORT=4012 npm run product
+```
+
+To simulate an unhealthy instance during failover testing, start an
+instance with `FAIL_MODE=true` (for example,
+`FAIL_MODE=true PORT=4011 npm run user`).
 
 ### 4. Start Gatekeeper
 
@@ -434,7 +518,13 @@ npm run dev
 
 The gateway listens on port `8000`.
 
-### 5. Start Prometheus and Grafana
+### 5. Run the test suite
+
+``` bash
+npm test
+```
+
+### 6. Start Prometheus and Grafana
 
 From the project root:
 
@@ -442,7 +532,7 @@ From the project root:
 docker compose up -d
 ```
 
-### 6. Verify metrics collection
+### 7. Verify metrics collection
 
 Open:
 
@@ -455,7 +545,7 @@ http://localhost:3000
 Confirm that the Gatekeeper Prometheus target is `UP`, then open the
 Grafana dashboard.
 
-### 7. Run a k6 test
+### 8. Run a k6 test
 
 ``` bash
 k6 run k6/load-test.js
@@ -463,8 +553,8 @@ k6 run k6/load-test.js
 
 ## Future Work
 
+-   [x] Load balancing
 -   [ ] Caching
--   [ ] Load balancing
 -   [ ] Complete progressive load benchmark at 10, 25, 50, and 100
     virtual users
 -   [ ] Record repeatable benchmark results across multiple runs

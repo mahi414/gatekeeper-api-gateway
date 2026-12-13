@@ -1,7 +1,7 @@
 
 const {
     getLeastConnectedInstance
-} = require("../load-balancer/leastConnections");
+} = require("../src/load-balancer/leastConnections");
 
 describe("Least Connections Load Balancer", () => {
 

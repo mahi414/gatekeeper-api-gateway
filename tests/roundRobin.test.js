@@ -1,5 +1,5 @@
 
-const { getNextInstance } = require("../load-balancer/roundRobin");
+const { getNextInstance } = require("../src/load-balancer/roundRobin");
 
 describe("Round Robin Load Balancer", () => {
 
