@@ -1,442 +1,484 @@
-# Gatekeeper — Custom API Gateway & Reverse Proxy
+# Gatekeeper --- High-Performance API Gateway & Reverse Proxy
 
-A learning project that builds a lightweight HTTP API gateway from Node.js native modules. The current implementation includes independent backend services, a JSON route table, longest-prefix routing, HTTP request/response forwarding, request logging, timeout handling, upstream error handling, and hop-by-hop header filtering.
+A custom API gateway built with **Node.js core modules** that sits
+between clients and backend services. Gatekeeper provides a single entry
+point for routing requests, applying middleware, forwarding traffic, and
+observing request behavior.
 
-> **Project status:** Early implementation (Steps 1.1–1.5). This is an educational project, not a production-ready API gateway.
+> **Project status:** Core gateway, middleware, circuit breaker,
+> metrics, and Docker-based monitoring are implemented. Caching and load
+> balancing are intentionally left as future-work sections in this
+> README.
 
-## What is currently implemented
+## Table of Contents
 
-- **User Service** — native Node.js HTTP server, default port `4001`.
-- **Payment Service** — native Node.js HTTP server, default port `4003`, accepts `POST /payments` with a JSON body.
-- **Gateway server** — native Node.js HTTP server, port `8080`, with `GET /health`.
-- **Route table** — JSON configuration mapping API prefixes to backend URLs.
-- **Router** — longest-prefix matching with path-boundary checks.
-- **Path rewriting** — strips the `/api` prefix before forwarding.
-- **HTTP proxy** — forwards the original method, rewritten path, headers, and streaming request body; relays the upstream status, headers, and response body.
-- **Hop-by-hop header handling** — removes hop-by-hop headers, including headers nominated by the incoming `Connection` header, rather than blindly forwarding connection-specific headers between the client and upstream.
-- **Forwarding headers** — sets the upstream `Host` header and adds proxy metadata such as `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Request-Id` where implemented.
-- **Request logging** — logs gateway request activity and relevant request/error information.
-- **Timeout handling** — applies an upstream request timeout so a backend that does not respond indefinitely does not leave the proxy request hanging.
-- **Upstream error handling** — handles upstream request failures and timeout errors, returning an appropriate gateway error response (normally `502 Bad Gateway` for upstream failures and `504 Gateway Timeout` for timeouts, where distinguished by the implementation).
-- **Client disconnect handling** — aborts upstream work when the client disconnects, where implemented.
-- **Graceful shutdown** — handles `SIGINT` (`Ctrl+C`) in the gateway and services where implemented.
+-   [Overview](#overview)
+-   [Architecture](#architecture)
+-   [Tech Stack](#tech-stack)
+-   [Implemented Features](#implemented-features)
+-   [Request Lifecycle](#request-lifecycle)
+-   [Project Structure](#project-structure)
+-   [Monitoring and Metrics](#monitoring-and-metrics)
+-   [Testing and Benchmarking](#testing-and-benchmarking)
+-   [Observed Results](#observed-results)
+-   [Run Locally](#run-locally)
+-   [Future Work](#future-work)
 
-## Requirements
+## Overview
 
-- Linux (instructions below use Ubuntu)
-- Node.js with CommonJS support
-- `curl`
-- Git (optional, for version control)
+Gatekeeper is a custom API gateway and reverse proxy developed using
+Node.js without Express. It receives client requests on port `8000`,
+matches the incoming path against the route configuration, executes the
+configured middleware, and forwards eligible requests to the
+corresponding backend service.
 
-No npm packages are required for the current implementation. It uses Node.js built-in modules: `node:http`, `node:test`, and `node:assert`.
+The project focuses on backend engineering concepts including request
+routing, middleware composition, reverse proxying, authentication, rate
+limiting, fault tolerance, observability, and performance testing.
 
-Check your installation:
+## Architecture
 
-```bash
-node --version
-npm --version
-curl --version
+``` text
+                         Client / k6
+                              |
+                              v
+                    Gatekeeper API Gateway
+                         localhost:8000
+                              |
+                    Route matching / middleware
+                              |
+             +----------------+----------------+
+             |                |                |
+             v                v                v
+       User Service     Product Service   Payment Service
+       localhost:4001   localhost:4002    localhost:4003
+             |
+             v
+       Prometheus metrics endpoint
+          /metrics
+             |
+             v
+        Prometheus (Docker)
+             |
+             v
+         Grafana (Docker)
 ```
 
-## Project structure
+Gatekeeper currently runs directly on the host machine. Prometheus and
+Grafana run in Docker containers. Prometheus scrapes the gateway through
+`host.docker.internal:8000`.
 
-The relevant files should be arranged like this:
+## Tech Stack
 
-```text
+  Technology              Purpose
+  ----------------------- --------------------------------------------
+  Node.js                 Gateway and backend service runtime
+  JavaScript (CommonJS)   Application implementation
+  Node.js `http` module   HTTP server and reverse proxy requests
+  `jsonwebtoken`          JWT verification
+  `dotenv`                Environment variable configuration
+  `opossum`               Circuit breaker implementation
+  `prom-client`           Prometheus counters and histograms
+  Prometheus              Metrics collection and time-series storage
+  Grafana                 Metrics dashboards and visualization
+  Docker Compose          Running Prometheus and Grafana containers
+  k6                      Load and performance testing
+  Postman / curl          Manual API request testing
+
+## Implemented Features
+
+### 1. Custom API Gateway
+
+-   Built using Node.js core HTTP functionality, without Express.
+-   Runs on port `8000`.
+-   Provides a single entry point for backend services.
+-   Uses route configuration to map incoming API paths to upstream
+    services.
+-   Forwards requests to the configured backend and returns upstream
+    responses to the client.
+
+### 2. Route Matching
+
+-   Routes are maintained in a configuration file.
+-   Incoming paths are matched to their configured upstream service.
+-   The matched route contains the upstream destination and rewritten
+    path used for forwarding.
+
+Example backend services:
+
+  Service           Address
+  ----------------- -------------------------
+  User service      `http://localhost:4001`
+  Product service   `http://localhost:4002`
+  Payment service   `http://localhost:4003`
+
+### 3. Middleware Composition
+
+The gateway uses a middleware pipeline so request processing can be
+organized into independent functions.
+
+Middleware currently used includes:
+
+-   Request logging
+-   Authorization
+-   Rate limiting
+
+The middleware pipeline runs before a request is forwarded to the
+backend. A middleware can respond directly---for example, rejecting an
+unauthorized or rate-limited request---without forwarding it.
+
+### 4. JWT Authentication
+
+-   Uses `jsonwebtoken` to verify incoming Bearer tokens.
+-   Verifies tokens using the configured JWT secret and the `HS256`
+    algorithm.
+-   Checks whether a route is public before requiring authentication.
+-   Makes the verified user information available on the request for
+    downstream gateway logic.
+-   Handles missing or invalid/expired tokens with authentication
+    errors.
+
+### 5. Rate Limiting
+
+-   Implements request rate limiting in gateway middleware.
+-   Uses the `limiter` package for token-bucket-based limiting.
+-   Tracks requests using the client's remote IP address.
+-   Returns HTTP `429 Too Many Requests` when the configured limit is
+    exceeded.
+-   Increments a Prometheus counter when a request is rate-limited.
+
+### 6. Circuit Breaker and Fault Tolerance
+
+-   Uses the **Opossum** circuit breaker package around upstream
+    communication.
+-   Protects the gateway from repeatedly sending requests to an
+    unhealthy backend.
+-   Uses the circuit breaker states:
+    -   **Closed:** requests are allowed through normally.
+    -   **Open:** requests fail fast instead of calling the unhealthy
+        upstream.
+    -   **Half-open:** a limited probe is allowed to check whether the
+        upstream has recovered.
+-   Configures a timeout so an upstream that takes too long does not
+    hold a request indefinitely.
+-   Tested the behavior by running a backend in failure mode and
+    observing the circuit-breaker statistics and gateway response.
+
+The circuit breaker is applied around the upstream request path, rather
+than around unrelated gateway operations.
+
+### 7. Caching
+
+```{=html}
+<!-- Intentionally left for future implementation details, as requested. -->
+```
+### 8. Load Balancing
+
+```{=html}
+<!-- Intentionally left for future implementation details, as requested. -->
+```
+## Request Lifecycle
+
+1.  A client sends an HTTP request to Gatekeeper on port `8000`.
+2.  The gateway records the incoming request and starts measuring its
+    duration.
+3.  The router matches the incoming path against the route
+    configuration.
+4.  The middleware pipeline executes, including logging, authorization,
+    and rate limiting.
+5.  If middleware rejects the request, Gatekeeper returns the response
+    without forwarding it.
+6.  Otherwise, the gateway forwards the request to the configured
+    backend.
+7.  The circuit breaker protects the upstream call from repeated
+    failures and excessive waiting.
+8.  The gateway returns the backend response to the client.
+9.  The response status and request duration are recorded as Prometheus
+    metrics.
+
+## Project Structure
+
+The following is a high-level view of the project areas discussed during
+implementation. Exact filenames may differ as the project evolves.
+
+``` text
 gatekeeper/
-├── config/
-│   └── routes.json
-├── docs/
-│   └── routing.md
-├── proxy/
-│   └── forward.js
-├── router/
-│   └── router.js
+├── src/
+│   ├── middleware/
+│   │   └── implementations/
+│   ├── monitoring/
+│   │   └── metrics.js
+│   ├── router/
+│   ├── server.js
+│   └── ...
 ├── services/
 │   ├── user-service.js
+│   ├── product-service.js
 │   └── payment-service.js
-├── src/
-│   └── server.js
-└── tests/
-    └── router.test.js
+├── monitoring/
+│   └── prometheus.yml
+├── k6/
+│   └── load-test.js
+├── docker-compose.yml
+└── README.md
 ```
 
-If your filenames differ, update the commands in this README to match your actual files.
+## Monitoring and Metrics
 
-## 1. Get the project running
+The gateway exposes a Prometheus metrics endpoint at:
 
-Clone the repository if it is hosted remotely, then enter the project directory:
-
-```bash
-git clone <your-repository-url>
-cd gatekeeper
+``` text
+GET http://localhost:8000/metrics
 ```
 
-If you already have the project locally, simply `cd` into the project root.
+Metrics are implemented using `prom-client`.
 
-There is no dependency-install step for the current version.
+### Metrics collected
 
-## 2. Start the backend services
+  ------------------------------------------------------------------------------
+  Metric                                     What it measures
+  ------------------------------------------ -----------------------------------
+  `gatekeeper_requests_total`                Total requests received by the
+                                             gateway
 
-Run each service in a separate terminal, from the project root.
+  `gatekeeper_successful_requests_total`     Responses with 2xx or 3xx status
+                                             codes
 
-### Terminal 1 — User Service
+  `gatekeeper_client_errors_total`           Responses with 4xx status codes
 
-```bash
-node services/user-service.js
+  `gatekeeper_server_errors_total`           Responses with 5xx status codes
+
+  `gatekeeper_rate_limited_requests_total`   Requests rejected by rate limiting
+
+  `gatekeeper_backend_requests_total`        Requests attempted against each
+                                             backend, labelled by backend
+
+  `gatekeeper_cache_hits_total`              Cache hits counter
+
+  `gatekeeper_cache_misses_total`            Cache misses counter
+
+  `gatekeeper_request_duration_seconds`      Request-duration histogram,
+                                             labelled by method and route
+  ------------------------------------------------------------------------------
+
+The request-duration histogram uses buckets:
+
+``` text
+0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5 seconds
 ```
 
-Default port: `4001`.
+### Monitoring stack
 
-Expected startup message:
+-   **Prometheus** scrapes the gateway metrics every 5 seconds.
+-   **Grafana** uses Prometheus as its data source and displays request
+    counts, request rates, backend traffic, errors, cache counters, and
+    latency percentiles.
+-   Prometheus and Grafana are run using Docker Compose.
+-   The gateway remains a host process in the current setup.
 
-```text
-User Service running on port 4001
+Useful local URLs:
+
+  Component                 URL
+  ------------------------- ---------------------------------
+  Gatekeeper health check   `http://localhost:8000/health`
+  Gatekeeper metrics        `http://localhost:8000/metrics`
+  Prometheus                `http://localhost:9090`
+  Prometheus targets        `http://localhost:9090/targets`
+  Grafana                   `http://localhost:3000`
+
+## Testing and Benchmarking
+
+### 1. Manual API testing
+
+Requests were sent through Gatekeeper using Postman and `curl`, rather
+than calling backend services directly.
+
+The following request types were exercised:
+
+  ------------------------------------------------------------------------
+  Test                                 Expected behavior
+  ------------------------------------ -----------------------------------
+  `GET /api/users/101`                 Request is routed to the user
+                                       service
+
+  `GET /api/products/getAllProducts`   Request is routed to the product
+                                       service
+
+  `POST /api/payments`                 Request is routed to the payment
+                                       service
+
+  `GET /health`                        Gateway health response
+
+  Invalid route                        Gateway returns a not-found
+                                       response
+
+  Protected route without a valid      Gateway rejects the request
+  token                                
+
+  Rate-limited request                 Gateway returns HTTP 429 after the
+                                       configured limit is exceeded
+  ------------------------------------------------------------------------
+
+### 2. Circuit breaker testing
+
+The product service supports a failure mode through its `FAIL_MODE`
+environment variable. This was used to simulate upstream failures and
+exercise the circuit breaker.
+
+Testing included:
+
+-   Starting the product service in failure mode.
+-   Sending requests through Gatekeeper.
+-   Observing upstream failures and circuit-breaker statistics.
+-   Checking that the gateway can fail fast when the breaker is open.
+-   Checking the recovery/probe behavior through the half-open state.
+
+### 3. Prometheus and Grafana testing
+
+-   Verified that the gateway's `/metrics` endpoint returned
+    Prometheus-formatted metrics.
+-   Ran Prometheus and Grafana in Docker containers.
+-   Verified the Prometheus targets page and confirmed that both the
+    Prometheus self-scrape target and Gatekeeper target were `UP`.
+-   Built Grafana panels for total requests, request rates, successful
+    requests, client errors, server errors, backend request rates,
+    p50/p95/p99 latency, and cache hit/miss rates.
+-   Generated traffic and observed changes in the Grafana dashboard.
+
+### 4. k6 load testing
+
+k6 was used to generate virtual-user traffic against the gateway.
+
+The initial staged test used:
+
+  Stage           Duration   Target virtual users
+  ----------- ------------ ----------------------
+  Ramp-up       30 seconds                     10
+  Increase      30 seconds                     20
+  Ramp-down     30 seconds                      0
+
+The test exercised the product endpoint. A later mixed-request test was
+prepared to exercise user, product, payment, health-check, and
+invalid-route paths. The payment test uses a POST request and should be
+run only with test data.
+
+Example command:
+
+``` bash
+k6 run k6/load-test.js
 ```
 
-Test it directly:
+k6 output was reviewed for:
 
-```bash
-curl -i http://localhost:4001/users/101
+-   `http_reqs` --- total HTTP requests.
+-   `http_req_duration` --- request-duration statistics.
+-   `http_req_failed` --- failed-request rate.
+-   `iterations` --- completed iterations.
+-   `vus_max` --- maximum virtual users.
+
+A further progressive test was prepared with stages targeting 10, 25,
+50, and 100 virtual users. Its results have not yet been recorded.
+
+## Observed Results
+
+During the observed Grafana run, the dashboard showed:
+
+  Observation                    Approximate value / status
+  ------------------------------ -----------------------------------------------
+  Total request counter          Around 2,958 and increasing
+  Product-service request rate   Peak around 2.8 requests/second
+  p50 request latency            Around 2.5 ms
+  p95 request latency            Around 4.8 ms
+  p99 request latency            Around 4.9 ms
+  Client error rate              A visible spike during the invalid-route test
+  Server error rate              No visible 5xx spike in the captured interval
+
+These are approximate readings from one Grafana screenshot during a test
+run, not formal capacity limits or repeatable benchmark claims. The
+client-error spike is consistent with intentionally sending
+invalid-route requests. The progressive 10/25/50/100 virtual-user
+benchmark is still pending.
+
+## Run Locally
+
+### Prerequisites
+
+-   Node.js and npm
+-   Docker and Docker Compose
+-   k6
+
+### 1. Install dependencies
+
+From the project root:
+
+``` bash
+npm install
 ```
 
-The successful JSON response should include `servedBy: 4001`.
+### 2. Configure environment variables
 
-### Terminal 2 — Payment Service
+Create or update `.env` with the values required by the gateway and
+backend services. Keep secrets such as the JWT secret out of source
+control.
 
-```bash
-node services/payment-service.js
+### 3. Start backend services
+
+Use the project's npm scripts to start the user, product, and payment
+services in separate terminals.
+
+### 4. Start Gatekeeper
+
+``` bash
+npm run dev
 ```
 
-Default port: `4003`.
+The gateway listens on port `8000`.
 
-Expected startup message:
+### 5. Start Prometheus and Grafana
 
-```text
-Payment Service running on port 4003
+From the project root:
+
+``` bash
+docker compose up -d
 ```
 
-Test it directly:
+### 6. Verify metrics collection
 
-```bash
-curl -i -X POST http://localhost:4003/payments \
-  -H "Content-Type: application/json" \
-  -d '{"userId":101,"amount":1500,"currency":"INR"}'
+Open:
+
+``` text
+http://localhost:8000/metrics
+http://localhost:9090/targets
+http://localhost:3000
 ```
 
-The service should return a JSON response containing the payment details and `servedBy: 4003`.
+Confirm that the Gatekeeper Prometheus target is `UP`, then open the
+Grafana dashboard.
 
-The payment endpoint is a local simulation. It does not charge a card or move real money.
+### 7. Run a k6 test
 
-## 3. Start Gatekeeper
-
-Open another terminal, enter the project root, and run:
-
-```bash
-node src/server.js
+``` bash
+k6 run k6/load-test.js
 ```
 
-Expected startup message:
-
-```text
-Gatekeeper running on port 8080
-```
-
-Gatekeeper currently listens on port `8080`.
-
-### Health check
-
-```bash
-curl -i http://localhost:8080/health
-```
-
-Expected response:
-
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json
-
-{"status":"gatekeeper alive"}
-```
-
-## 4. Route configuration
-
-Routes are configured in `config/routes.json`.
-
-The current example configuration is:
-
-```json
-[
-  {
-    "prefix": "/api/users",
-    "upstream": "http://localhost:4001",
-    "stripPrefix": "/api"
-  },
-  {
-    "prefix": "/api/products",
-    "upstream": "http://localhost:4002",
-    "stripPrefix": "/api"
-  },
-  {
-    "prefix": "/api/payments",
-    "upstream": "http://localhost:4003",
-    "stripPrefix": "/api"
-  },
-  {
-    "prefix": "/api/users/admin",
-    "upstream": "http://localhost:4004",
-    "stripPrefix": "/api"
-  }
-]
-```
-
-The product and admin entries are examples for routing tests; corresponding services are not part of the current setup unless you have created them.
-
-### Longest-prefix matching
-
-The router chooses the matching route with the longest prefix. It also checks path boundaries, so `/api/usersX` does not match `/api/users`.
-
-Examples:
-
-| Incoming path | Selected route |
-|---|---|
-| `/api/users` | `/api/users` |
-| `/api/users/101` | `/api/users` |
-| `/api/users/admin/101` | `/api/users/admin` |
-| `/api/usersX` | No match |
-
-### Path rewriting
-
-The configured `/api` prefix is stripped before forwarding:
-
-```text
-Client requests:  /api/users/101
-Backend receives: /users/101
-```
-
-Query parameters are preserved:
-
-```text
-Client requests:  /api/users/101?active=true
-Backend receives: /users/101?active=true
-```
-
-## 5. Test requests through Gatekeeper
-
-Keep the User Service, Payment Service, and Gatekeeper running in their separate terminals.
-
-### GET — User Service through Gatekeeper
-
-```bash
-curl -i http://localhost:8080/api/users/101
-```
-
-This should return the same application response as:
-
-```bash
-curl -i http://localhost:4001/users/101
-```
-
-The gateway receives `/api/users/101`, selects the User Service route, rewrites the path to `/users/101`, and forwards the request.
-
-### POST — Payment Service through Gatekeeper
-
-```bash
-curl -i -X POST http://localhost:8080/api/payments \
-  -H "Content-Type: application/json" \
-  -d '{"userId":101,"amount":1500,"currency":"INR"}'
-```
-
-This should reach the Payment Service as:
-
-```text
-POST /payments
-```
-
-The request body is streamed through the gateway rather than being parsed and rebuilt by the gateway.
-
-### Unknown route
-
-```bash
-curl -i http://localhost:8080/api/orders/101
-```
-
-Expected status: `404 Not Found`, because no configured route matches.
-
-### Unavailable upstream
-
-To test upstream failure handling, stop the User Service with `Ctrl+C`, then run:
-
-```bash
-curl -i http://localhost:8080/api/users/101
-```
-
-The gateway should return `502 Bad Gateway` if it cannot connect to the upstream.
-
-### Upstream timeout
-
-If the configured upstream timeout is shorter than the backend's response delay, the gateway should stop waiting and return the timeout response configured by the implementation (typically `504 Gateway Timeout`).
-
-Use a deliberately delayed backend endpoint or configure the service's delay setting to test this behavior. The timeout value and exact response should match the values implemented in `proxy/forward.js`.
-
-### Hop-by-hop header filtering
-
-Hop-by-hop headers apply to a single HTTP connection and should not be blindly forwarded from the client-to-gateway connection to the gateway-to-upstream connection, or vice versa.
-
-The proxy filters standard hop-by-hop headers and headers nominated by the `Connection` header. This prevents connection-specific headers from leaking across the proxy boundary.
-
-For example, a client can send:
-
-```bash
-curl -i http://localhost:8080/api/users/echo \
-  -H "Connection: keep-alive, X-Internal-Connection" \
-  -H "X-Internal-Connection: secret"
-```
-
-If the backend echo endpoint returns the headers it received, verify that `X-Internal-Connection` is not present in the upstream request headers.
-
-The proxy also sets the upstream `Host` header and adds forwarding metadata such as `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Request-Id` where implemented.
-
-## 6. Run router unit tests
-
-The router tests use Node.js's built-in test runner. From the project root:
-
-```bash
-node --test tests/router.test.js
-```
-
-Or discover all test files:
-
-```bash
-node --test
-```
-
-The router tests cover:
-
-- Exact prefix matching
-- Longest-prefix selection
-- No matching route
-- Trailing slash handling
-- Rejection of `/api/usersX`
-- Query-string preservation
-
-## 7. Stop the servers
-
-In each terminal running a server, press:
-
-```text
-Ctrl + C
-```
-
-The gateway's `SIGINT` handler calls `server.close()` so it stops accepting new connections and allows existing connections to finish before closing.
-
-## 8. Common issues
-
-### `Cannot find module '../router/router'`
-
-Check that the file exists at:
-
-```text
-gatekeeper/router/router.js
-```
-
-The import in `src/server.js` should be:
-
-```js
-const { match } = require("../router/router");
-```
-
-Relative imports are resolved from the file containing the `require()` call, not from the terminal's current directory.
-
-### `Cannot find module '../proxy/forward'`
-
-Check that this file exists:
-
-```text
-gatekeeper/proxy/forward.js
-```
-
-The import in `src/server.js` should be:
-
-```js
-const { forward } = require("../proxy/forward");
-```
-
-### `EADDRINUSE: address already in use`
-
-Another process is already listening on that port. Find it with:
-
-```bash
-sudo lsof -i :8080
-sudo lsof -i :4001
-sudo lsof -i :4003
-```
-
-Stop the process that is using the port, or configure the service to use another available port.
-
-### Gateway returns `404`
-
-Check:
-
-1. The incoming path matches a configured prefix.
-2. The route table is valid JSON.
-3. The router's path-boundary and rewrite behavior are correct.
-4. The gateway is running the expected version of the code.
-
-### Gateway returns `502`
-
-Check:
-
-1. The target backend is running.
-2. The upstream host and port in `config/routes.json` are correct.
-3. The backend is listening on the expected interface and port.
-4. The rewritten path is supported by the backend.
-5. The gateway logs contain the underlying upstream error.
-
-### Gateway returns `504` or a timeout response
-
-Check:
-
-1. The backend is responding within the configured timeout.
-2. The timeout duration is appropriate for the endpoint.
-3. The backend has not become stuck or overloaded.
-4. The gateway timeout is being distinguished from other upstream errors in the proxy error handler.
-
-## 9. Current limitations
-
-The current proxy is a learning implementation. It does not yet provide all the safeguards expected of a production gateway. In particular, the project still needs work on:
-
-- More comprehensive client-disconnect and stream-error edge cases
-- Request body size limits and validation
-- HTTPS upstream support
-- Authentication and authorization
-- Rate limiting
-- Load balancing and backend health checks
-- Response caching
-- Circuit breaking
-- More extensive integration and performance tests
-
-Timeout handling, basic upstream error handling, request logging, and hop-by-hop header filtering have been implemented, but they still need broader testing and hardening before production use.
-
-Do not expose this implementation to untrusted public traffic until these concerns have been addressed and tested.
-
-## 10. Development roadmap
-
-The planned project stages are:
-
-1. HTTP backend services and gateway skeleton
-2. Configurable route table and longest-prefix router
-3. HTTP request forwarding and response streaming
-4. Load balancing and backend health checks
-5. Token-bucket rate limiting
-6. JWT authentication and authorization
-7. Response caching and LRU eviction
-8. Circuit breaker and fault tolerance
-9. Metrics, logging, and k6 benchmarking
-10. Docker setup, documentation, and final demonstration
-
-Features should be marked complete only after implementation and tests—not just because they appear in this roadmap.
-
-## License
-
-Add a license before distributing or accepting contributions. No license is specified by this README.
+## Future Work
+
+-   [ ] Caching
+-   [ ] Load balancing
+-   [ ] Complete progressive load benchmark at 10, 25, 50, and 100
+    virtual users
+-   [ ] Record repeatable benchmark results across multiple runs
+-   [ ] Expand monitoring and performance analysis as the gateway
+    evolves
+
+------------------------------------------------------------------------
+
+## Notes
+
+-   The project is built without Express; the gateway uses Node.js core
+    HTTP functionality.
+-   The current monitoring deployment is hybrid: Gatekeeper runs on the
+    host, while Prometheus and Grafana run in Docker.
+-   Performance figures in this README are observations from the
+    captured test dashboard and should not be interpreted as guaranteed
+    throughput or maximum capacity.
