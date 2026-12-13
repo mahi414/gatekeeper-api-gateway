@@ -1,17 +1,22 @@
+
 const { match } = require("../src/router/router");
 
 describe("Router", () => {
     test("matches an exact route prefix", () => {
         expect(match("/api/users")).toEqual({
             upstream: "http://localhost:4001",
-            rewrittenPath: "/users"
+            instances: undefined,
+            rewrittenPath: "/users",
+            public: false
         });
     });
 
     test("selects the longest matching prefix", () => {
         expect(match("/api/users/admin/101")).toEqual({
             upstream: "http://localhost:4004",
-            rewrittenPath: "/users/admin/101"
+            instances: undefined,
+            rewrittenPath: "/users/admin/101",
+            public: false
         });
     });
 
@@ -22,7 +27,9 @@ describe("Router", () => {
     test("handles a trailing slash", () => {
         expect(match("/api/users/")).toEqual({
             upstream: "http://localhost:4001",
-            rewrittenPath: "/users/"
+            instances: undefined,
+            rewrittenPath: "/users/",
+            public: false
         });
     });
 
@@ -33,7 +40,9 @@ describe("Router", () => {
     test("preserves query parameters", () => {
         expect(match("/api/users/101?active=true")).toEqual({
             upstream: "http://localhost:4001",
-            rewrittenPath: "/users/101?active=true"
+            instances: undefined,
+            rewrittenPath: "/users/101?active=true",
+            public: false
         });
     });
 });

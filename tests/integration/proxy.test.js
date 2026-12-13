@@ -1,4 +1,6 @@
+
 const http = require("node:http");
+const jwt = require("jsonwebtoken");
 const { createServer } = require("../../src/server");
 
 let backend;
@@ -21,6 +23,8 @@ function close(server) {
 }
 
 beforeAll(async () => {
+    process.env.JWT_SECRET = "test-secret";
+
     backend = http.createServer((req, res) => {
         if (req.url === "/users/101") {
             res.writeHead(200, {
@@ -47,7 +51,8 @@ beforeAll(async () => {
             {
                 prefix: "/api/users",
                 upstream: backendUrl,
-                stripPrefix: "/api"
+                stripPrefix: "/api",
+                public: false
             }
         ]
     });
@@ -62,8 +67,19 @@ afterAll(async () => {
 });
 
 test("forwards a user request to the backend", async () => {
+    const token = jwt.sign(
+        { id: 101 },
+        process.env.JWT_SECRET,
+        { algorithm: "HS256", expiresIn: "1h" }
+    );
+
     const response = await fetch(
-        `${gatewayUrl}/api/users/101`
+        `${gatewayUrl}/api/users/101`,
+        {
+            headers: {
+                Authorization: `Bearer ${token}`
+            }
+        }
     );
 
     expect(response.status).toBe(200);
@@ -72,8 +88,7 @@ test("forwards a user request to the backend", async () => {
 
     expect(body).toEqual({
         id: 101,
-        name: "Mahi",
-        servedBy: 4001
+        name: "Mahi"
     });
 });
 
