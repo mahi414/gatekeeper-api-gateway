@@ -1,86 +1,64 @@
 
 const http = require("node:http");
 
-const { logger } = require("../src/config/logger");
-
-// 1. Configuration
 const PORT = Number(process.env.PORT) || 4002;
 
-const configuredDelay = Number(process.env.DELAY_MS ?? 0);
+const { productList } = require("../data")
 
-const DELAY_MS =
-    Number.isFinite(configuredDelay) && configuredDelay >= 0
-        ? configuredDelay
-        : 0;
+const server = http.createServer((req, res) => {
 
-const FAIL_MODE = process.env.FAIL_MODE === "true";
+    // Parse URL
+    const url = new URL(req.url, "http://localhost");
 
-// 2. Helper function for artificial delay
-function delay(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
+    console.log("url:", url);
 
-// 3. Helper function for JSON responses
-function sendJson(res, statusCode, data) {
-    res.writeHead(statusCode, {
+    console.log("path :",url.pathname);
+
+    if (
+    req.method === "GET" &&
+    url.pathname.startsWith("/products/getAllProducts")
+) {
+
+    // Simulate upstream failure.
+    if (process.env.FAIL_MODE === "true") {
+        res.writeHead(500, {
+            "Content-Type": "application/json"
+        });
+
+        return res.end(JSON.stringify({
+            error: "Product service failure"
+        }));
+    }
+
+        res.writeHead(200, {
+            "Content-Type": "application/json"
+        });
+
+        return res.end(JSON.stringify(productList));
+    } 
+
+    // GET /products/:id
+    else if (req.method === "GET" && url.pathname.startsWith("/products/")) {
+        const id = url.pathname.split("/")[2];
+
+        return res.end(JSON.stringify({
+            id: id,
+            name: `Product ${id}`,
+            price: 3456789,
+            servedBy: PORT
+        }));
+    }
+    // Route not found
+    res.writeHead(404, {
         "Content-Type": "application/json"
     });
 
-    res.end(JSON.stringify(data));
-}
+    res.end(JSON.stringify({
+        error: "Route not found"
+    }));
 
-// 4. Create HTTP server
-const server = http.createServer(async (req, res) => {
-
-    try {
-        // Parse URL, including any query parameters
-        const url = new URL(req.url, "http://localhost");
-
-        // Match GET /products/:id
-        const match = url.pathname.match(/^\/products\/([^/]+)$/);
-
-        if (req.method !== "GET" || !match) {
-            return sendJson(res, 404, {
-                error: "Product route not found"
-            });
-        }
-
-        // Extract product ID
-        const productId = match[1];
-
-        // Simulate slow backend response
-        await delay(DELAY_MS);
-
-        // Simulate backend failure
-        if (FAIL_MODE) {
-            return sendJson(res, 503, {
-                error: "Product service temporarily unavailable",
-                servedBy: PORT
-            });
-        }
-
-        // Successful response
-        return sendJson(res, 200, {
-            id: productId,
-            name: `Product ${productId}`,
-            price: 999,
-            servedBy: PORT
-        });
-
-    } catch (error) {
-        console.error("Product Service Error:", error.message);
-
-        if (!res.headersSent) {
-            sendJson(res, 500, {
-                error: "Internal server error"
-            });
-        }
-    }
 });
 
-// 5. Start server
 server.listen(PORT, () => {
-    logger.info(
-        `Product Service running on port ${PORT} | Delay: ${DELAY_MS}ms | Failure: ${FAIL_MODE}`
-    );
+    console.log(`Product Service running on port ${PORT}`);
 });

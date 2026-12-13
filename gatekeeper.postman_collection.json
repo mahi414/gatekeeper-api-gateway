@@ -1,0 +1,147 @@
+{
+	"info": {
+		"_postman_id": "3f67a715-4e12-46dd-9225-335f7d5d8087",
+		"name": "gatekeeper",
+		"description": "### Welcome to Postman! This is your first collection. \n\nCollections are your starting point for building and testing APIs. You can use this one to:\n\n• Group related requests\n• Test your API in real-world scenarios\n• Document and share your requests\n\nUpdate the name and overview whenever you’re ready to make it yours.\n\n[Learn more about Postman Collections.](https://learning.postman.com/docs/collections/collections-overview/)",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"_exporter_id": "57482785",
+		"_collection_link": "https://jhamahi414-3788068.postman.co/workspace/Mahi-Jha's-Workspace~a1697820-8415-4cab-8def-da6178690eab/collection/57482785-3f67a715-4e12-46dd-9225-335f7d5d8087?action=share&source=collection_link&creator=57482785"
+	},
+	"item": [
+		{
+			"name": "users",
+			"item": [
+				{
+					"name": "getUserDetails",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MTAxLCJpYXQiOjE3OTY1NjUxMDYsImV4cCI6MTc5NjY1MTUwNn0.LbmYSZiM1tni13seqGHTL-lPZjuutkQ7ZaHZMei5nO4",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer md4vYvpIWOroFchmBtCshbniLLqnLbwkI34mb2FU6Ct",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}users/101",
+							"host": [
+								"{{base_url}}users"
+							],
+							"path": [
+								"101"
+							]
+						}
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "products",
+			"item": [
+				{
+					"name": "getProductDetails",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MTAxLCJpYXQiOjE3OTY1NjUxMDYsImV4cCI6MTc5NjY1MTUwNn0.LbmYSZiM1tni13seqGHTL-lPZjuutkQ7ZaHZMei5nO4",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer md4vYvpIWOroFchmBtCshbniLLqnLbwkI34mb2FU6Ct",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}products/101",
+							"host": [
+								"{{base_url}}products"
+							],
+							"path": [
+								"101"
+							]
+						}
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "payments",
+			"item": [
+				{
+					"name": "getPaymentDetails",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MTAxLCJpYXQiOjE3OTY1NjUxMDYsImV4cCI6MTc5NjY1MTUwNn0.LbmYSZiM1tni13seqGHTL-lPZjuutkQ7ZaHZMei5nO4",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer md4vYvpIWOroFchmBtCshbniLLqnLbwkI34mb2FU6Ct",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"userId\" : 101, \n    \"amount\": 1000, \n    \"currency\" : \"INR\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{base_url}}payments",
+							"host": [
+								"{{base_url}}payments"
+							]
+						}
+					},
+					"response": []
+				}
+			]
+		}
+	]
+}

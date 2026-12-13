@@ -31,8 +31,7 @@ function rewritePath(pathname, stripPrefix) {
     return pathname;
 }
 
-function match(path , routeTable = routes) {
-
+function match(path, routeTable = routes) {
     // Separate pathname from query parameters.
     const queryIndex = path.indexOf("?");
     const pathname = queryIndex === -1
@@ -62,7 +61,8 @@ function match(path , routeTable = routes) {
             return {
                 upstream: route.upstream,
                  instances: route.instances,
-                rewrittenPath: rewrittenPath + query
+                rewrittenPath: rewrittenPath + query,
+                public: route.public
             };
 
         }

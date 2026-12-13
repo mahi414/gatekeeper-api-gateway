@@ -1,70 +1,118 @@
+
 const http = require("node:http");
 
-const { logger } = require("../config/logger");
+const { getBreaker } = require("../resilience/circuitBreaker");
+
+const { backendRequests } = require("../monitoring/metrics");
+
+// This function is reusable for every incoming request.
+function executeUpstream(clientReq, clientRes, route) {
+    return new Promise((resolve, reject) => {
+
+        const upstreamUrl = new URL(
+            route.rewrittenPath,
+            route.upstream
+        );
+
+        const headers = { ...clientReq.headers };
+
+        delete headers["x-user-id"];
+
+        if (clientReq.user) {
+            headers["x-user-id"] = String(clientReq.user.id);
+        }
+
+        headers.host = upstreamUrl.host;
+        delete headers.connection;
+        
+
+        backendRequests.labels(
+            route.upstream.includes("4001") ? "user-service" :
+            route.upstream.includes("4002") ? "product-service" :
+            route.upstream.includes("4003") ? "payment-service" :
+            "unknown"
+        ).inc();
+
+        const upstreamReq = http.request(
+            {
+                hostname: upstreamUrl.hostname,
+                port: upstreamUrl.port || 80,
+                method: clientReq.method,
+                path: upstreamUrl.pathname + upstreamUrl.search,
+                headers
+            },
+            (upstreamRes) => {
+
+                const statusCode = upstreamRes.statusCode || 502;
+
+                // Count upstream 5xx responses as failures.
+                if (statusCode >= 500) {
+                    upstreamRes.resume();
+                    reject(new Error(`Upstream returned ${statusCode}`));
+                    return;
+                }
+
+                clientRes.writeHead(statusCode, upstreamRes.headers);
+
+                upstreamRes.pipe(clientRes);
+
+                upstreamRes.on("end", resolve);
+                upstreamRes.on("error", reject);
+            }
+        );
+
+        upstreamReq.setTimeout(3000, () => {
+            upstreamReq.destroy(new Error("Upstream timeout"));
+        });
+
+        upstreamReq.on("error", reject);
+
+        clientReq.on("aborted", () => {
+            upstreamReq.destroy(new Error("Client aborted"));
+        });
+
+        clientRes.on("close", () => {
+            if (!clientRes.writableEnded) {
+                upstreamReq.destroy(new Error("Client disconnected"));
+            }
+        });
+
+        clientReq.pipe(upstreamReq);
+    });
+}
 
 function forward(clientReq, clientRes, route) {
-  // Build the complete upstream URL.
-  const upstreamUrl = new URL(route.rewrittenPath, route.upstream);
 
-  // Copy the incoming request headers.
-  const headers = { ...clientReq.headers };
+    const instanceName = route.upstream;
 
-  // The upstream should see its own Host, not localhost:8080.
-  headers.host = upstreamUrl.host;
+    // Reuse the persistent breaker for this upstream.
+    const breaker = getBreaker(instanceName, executeUpstream);
 
-  // Connection is specific to each HTTP connection.
-  delete headers.connection;
+    // Pass the CURRENT request to the breaker.
+    breaker.fire(clientReq, clientRes, route).catch((error) => {
 
-  // Create a new HTTP request to the backend.
-  const upstreamReq = http.request(
-    {
-      hostname: upstreamUrl.hostname,
-      port: upstreamUrl.port || 80,
-      method: clientReq.method,
-      path: upstreamUrl.pathname + upstreamUrl.search,
-      headers: headers,
-    },
-    (upstreamRes) => {
-      // Send the backend's status and headers to the client.
-      clientRes.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+        console.error("Circuit breaker error:", error.message);
 
-      // Stream the backend response to the client.
-      upstreamRes.pipe(clientRes);
-    },
-  );
+        if (clientRes.headersSent) {
+            if (!clientRes.writableEnded) {
+                clientRes.destroy();
+            }
+            return;
+        }
 
-  // Handle errors when connecting to the backend.
-  upstreamReq.on("error", (error) => {
-    console.error("Upstream request failed:", error.message);
+        const isOpen = breaker.opened;
 
-    if (!clientRes.headersSent) {
-      clientRes.writeHead(502, {
-        "Content-Type": "application/json",
-      });
+        clientRes.writeHead(isOpen ? 503 : 502, {
+            "Content-Type": "application/json",
+            ...(isOpen ? { "Retry-After": "5" } : {})
+        });
 
-      clientRes.end(
-        JSON.stringify({
-          error: "Bad Gateway",
-        }),
-      );
-    } else {
-      clientRes.destroy();
-    }
-  });
-
-  // If the client disconnects, stop the upstream request.
-  clientReq.on("aborted", () => {
-    upstreamReq.destroy();
-  });
-
-  clientRes.on("close", () => {
-    if (!clientRes.writableEnded) {
-      upstreamReq.destroy();
-    }
-  });
-
-  // Stream the original request body to the backend.
-  clientReq.pipe(upstreamReq);
+        clientRes.end(JSON.stringify({
+            error: isOpen
+                ? "Service temporarily unavailable"
+                : "Bad Gateway"
+        }));
+    });
 }
 
 module.exports = { forward };
