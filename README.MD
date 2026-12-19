@@ -1,484 +1,564 @@
-# Gatekeeper --- High-Performance API Gateway & Reverse Proxy
+# Gatekeeper — Custom High-Performance API Gateway & Reverse Proxy
 
-A custom API gateway built with **Node.js core modules** that sits
-between clients and backend services. Gatekeeper provides a single entry
-point for routing requests, applying middleware, forwarding traffic, and
-observing request behavior.
+Gatekeeper is a custom API Gateway built from scratch using **Node.js core HTTP modules**. It acts as a single entry point for multiple backend services and provides request routing, reverse proxying, authentication, rate limiting, fault tolerance, structured logging, and performance monitoring.
 
-> **Project status:** Core gateway, middleware, circuit breaker,
-> metrics, and Docker-based monitoring are implemented. Caching and load
-> balancing are intentionally left as future-work sections in this
-> README.
+The project focuses on understanding how API gateways work internally, including request forwarding, middleware execution, backend communication, failure handling, and observability.
 
-## Table of Contents
+> **Project status:** Core gateway functionality, authentication, rate limiting, circuit breaker, and monitoring are implemented. Caching and load balancing are planned extensions.
 
--   [Overview](#overview)
--   [Architecture](#architecture)
--   [Tech Stack](#tech-stack)
--   [Implemented Features](#implemented-features)
--   [Request Lifecycle](#request-lifecycle)
--   [Project Structure](#project-structure)
--   [Monitoring and Metrics](#monitoring-and-metrics)
--   [Testing and Benchmarking](#testing-and-benchmarking)
--   [Observed Results](#observed-results)
--   [Run Locally](#run-locally)
--   [Future Work](#future-work)
-
-## Overview
-
-Gatekeeper is a custom API gateway and reverse proxy developed using
-Node.js without Express. It receives client requests on port `8000`,
-matches the incoming path against the route configuration, executes the
-configured middleware, and forwards eligible requests to the
-corresponding backend service.
-
-The project focuses on backend engineering concepts including request
-routing, middleware composition, reverse proxying, authentication, rate
-limiting, fault tolerance, observability, and performance testing.
+---
 
 ## Architecture
 
-``` text
-                         Client / k6
-                              |
-                              v
-                    Gatekeeper API Gateway
-                         localhost:8000
-                              |
-                    Route matching / middleware
-                              |
-             +----------------+----------------+
-             |                |                |
-             v                v                v
-       User Service     Product Service   Payment Service
-       localhost:4001   localhost:4002    localhost:4003
-             |
-             v
-       Prometheus metrics endpoint
-          /metrics
-             |
-             v
-        Prometheus (Docker)
-             |
-             v
-         Grafana (Docker)
-```
+```text
+                         Client
+                           |
+                           v
+                  +------------------+
+                  |    Gatekeeper    |
+                  |   Port: 8000     |
+                  +------------------+
+                           |
+                           v
+                  +------------------+
+                  |      Router      |
+                  | Route Matching   |
+                  | Path Rewriting   |
+                  +------------------+
+                           |
+                           v
+                  +------------------+
+                  |    Middleware    |
+                  | Request Logger   |
+                  | JWT Auth         |
+                  | Rate Limiter     |
+                  +------------------+
+                           |
+                           v
+                  +------------------+
+                  |   Reverse Proxy  |
+                  | Request Forward  |
+                  +------------------+
+                           |
+                           v
+                  +------------------+
+                  |  Circuit Breaker |
+                  +------------------+
+                           |
+             +-------------+-------------+
+             |             |             |
+             v             v             v
+        User Service  Product Service Payment Service
+         :4001          :4002          :4003
 
-Gatekeeper currently runs directly on the host machine. Prometheus and
-Grafana run in Docker containers. Prometheus scrapes the gateway through
-`host.docker.internal:8000`.
+
+             Monitoring and Observability
+
+             Gatekeeper /metrics
+                    |
+                    v
+                Prometheus
+                 :9090
+                    |
+                    v
+                 Grafana
+                  :3000
+```
 
 ## Tech Stack
 
-  Technology              Purpose
-  ----------------------- --------------------------------------------
-  Node.js                 Gateway and backend service runtime
-  JavaScript (CommonJS)   Application implementation
-  Node.js `http` module   HTTP server and reverse proxy requests
-  `jsonwebtoken`          JWT verification
-  `dotenv`                Environment variable configuration
-  `opossum`               Circuit breaker implementation
-  `prom-client`           Prometheus counters and histograms
-  Prometheus              Metrics collection and time-series storage
-  Grafana                 Metrics dashboards and visualization
-  Docker Compose          Running Prometheus and Grafana containers
-  k6                      Load and performance testing
-  Postman / curl          Manual API request testing
+| Technology | Purpose |
+|---|---|
+| Node.js | Core gateway implementation |
+| HTTP module | HTTP server and reverse proxy |
+| JavaScript | Application logic |
+| JSON | Route configuration |
+| jsonwebtoken | JWT authentication |
+| limiter | Token-bucket rate limiting |
+| Opossum | Circuit breaker |
+| Pino | Structured logging |
+| prom-client | Prometheus metrics |
+| Prometheus | Metrics collection |
+| Grafana | Monitoring dashboards |
+| Docker | Running monitoring services |
+| Jest | Router and integration tests |
+| k6 | Load and performance testing |
+| Postman / curl | Manual API testing |
+
+**Implementation detail:** Gatekeeper uses Node.js built-in HTTP modules rather than Express. The gateway handles request routing and forwarding directly.
+
+---
 
 ## Implemented Features
 
-### 1. Custom API Gateway
+### 1. Configurable Request Routing
 
--   Built using Node.js core HTTP functionality, without Express.
--   Runs on port `8000`.
--   Provides a single entry point for backend services.
--   Uses route configuration to map incoming API paths to upstream
-    services.
--   Forwards requests to the configured backend and returns upstream
-    responses to the client.
+- Routes requests to different backend services.
+- Uses route prefixes to identify the target service.
+- Supports path rewriting before forwarding.
+- Supports public and protected route configuration.
+- Keeps route definitions separate from gateway logic.
 
-### 2. Route Matching
+Example route configuration:
 
--   Routes are maintained in a configuration file.
--   Incoming paths are matched to their configured upstream service.
--   The matched route contains the upstream destination and rewritten
-    path used for forwarding.
+```json
+{
+  "prefix": "/api/users",
+  "upstream": "http://localhost:4001",
+  "stripPrefix": "/api",
+  "public": false
+}
+```
 
-Example backend services:
+Example request rewriting:
 
-  Service           Address
-  ----------------- -------------------------
-  User service      `http://localhost:4001`
-  Product service   `http://localhost:4002`
-  Payment service   `http://localhost:4003`
+```text
+Client request:
+GET /api/users/101
 
-### 3. Middleware Composition
+Forwarded request:
+GET http://localhost:4001/users/101
+```
 
-The gateway uses a middleware pipeline so request processing can be
-organized into independent functions.
+### 2. Reverse Proxy
 
-Middleware currently used includes:
+Gatekeeper forwards incoming HTTP requests to the appropriate backend service.
 
--   Request logging
--   Authorization
--   Rate limiting
+Implemented capabilities:
 
-The middleware pipeline runs before a request is forwarded to the
-backend. A middleware can respond directly---for example, rejecting an
-unauthorized or rate-limited request---without forwarding it.
+- Forwards requests and responses.
+- Rewrites request paths based on route configuration.
+- Handles request bodies and response streams.
+- Sets the upstream Host header.
+- Removes hop-by-hop HTTP headers.
+- Handles client disconnections.
+- Handles upstream errors and timeouts.
+
+The proxy is implemented using Node.js HTTP functionality.
+
+### 3. Middleware Pipeline
+
+The gateway uses a middleware pipeline to process incoming requests.
+
+Current middleware:
+
+- **Request Logger:** Records incoming requests and response information.
+- **Authorization:** Validates JWT tokens for protected routes.
+- **Rate Limiter:** Restricts excessive requests from individual client IP addresses.
+
+Middleware execution is managed through a shared middleware runner.
 
 ### 4. JWT Authentication
 
--   Uses `jsonwebtoken` to verify incoming Bearer tokens.
--   Verifies tokens using the configured JWT secret and the `HS256`
-    algorithm.
--   Checks whether a route is public before requiring authentication.
--   Makes the verified user information available on the request for
-    downstream gateway logic.
--   Handles missing or invalid/expired tokens with authentication
-    errors.
+Authentication is implemented using `jsonwebtoken`.
+
+Features:
+
+- HS256 token verification.
+- Public routes bypass authentication.
+- Protected routes require a valid Bearer token.
+- Expired and invalid tokens are rejected.
+- Missing JWT configuration is handled explicitly.
+- Authenticated user information is attached to the request.
+
+Example:
+
+```http
+Authorization: Bearer <JWT_TOKEN>
+```
+
+**Trusted user identity:** The gateway removes client-provided `x-user-id` headers and injects the authenticated user's ID from the verified JWT. This prevents clients from spoofing user identity through custom headers.
 
 ### 5. Rate Limiting
 
--   Implements request rate limiting in gateway middleware.
--   Uses the `limiter` package for token-bucket-based limiting.
--   Tracks requests using the client's remote IP address.
--   Returns HTTP `429 Too Many Requests` when the configured limit is
-    exceeded.
--   Increments a Prometheus counter when a request is rate-limited.
+Gatekeeper implements a token-bucket rate limiter using the `limiter` package.
 
-### 6. Circuit Breaker and Fault Tolerance
+Current default configuration:
 
--   Uses the **Opossum** circuit breaker package around upstream
-    communication.
--   Protects the gateway from repeatedly sending requests to an
-    unhealthy backend.
--   Uses the circuit breaker states:
-    -   **Closed:** requests are allowed through normally.
-    -   **Open:** requests fail fast instead of calling the unhealthy
-        upstream.
-    -   **Half-open:** a limited probe is allowed to check whether the
-        upstream has recovered.
--   Configures a timeout so an upstream that takes too long does not
-    hold a request indefinitely.
--   Tested the behavior by running a backend in failure mode and
-    observing the circuit-breaker statistics and gateway response.
+- 10 tokens per second per client IP.
+- Excess requests receive HTTP `429 Too Many Requests`.
+- A `Retry-After` response header communicates the retry delay.
+- Inactive client entries are periodically cleaned up.
 
-The circuit breaker is applied around the upstream request path, rather
-than around unrelated gateway operations.
+The limiter was tested using manual requests and k6.
 
-### 7. Caching
+### 6. Circuit Breaker
 
-```{=html}
-<!-- Intentionally left for future implementation details, as requested. -->
+Gatekeeper uses the **Opossum** library to prevent repeated requests to failing upstream services.
+
+Current configuration:
+
+| Setting | Value |
+|---|---:|
+| Timeout | 3000 ms |
+| Error threshold | 50% |
+| Reset timeout | 5000 ms |
+| Volume threshold | 4 |
+
+Circuit breaker states:
+
+- **Closed:** Requests are allowed.
+- **Open:** Requests are rejected temporarily.
+- **Half-open:** The system checks whether the upstream service has recovered.
+
+The gateway handles upstream failures and returns appropriate error responses:
+
+- `502 Bad Gateway` for upstream failures.
+- `503 Service Unavailable` when the circuit breaker is open.
+
+Circuit breaker state changes and failures are logged.
+
+### 7. Structured Logging
+
+Gatekeeper uses Pino for structured application logging.
+
+Logs provide information about:
+
+- Incoming requests.
+- HTTP methods and paths.
+- Response status codes.
+- Request duration.
+- Upstream failures.
+- Circuit breaker state changes.
+
+### 8. Prometheus Metrics
+
+Gatekeeper exposes a `/metrics` endpoint using `prom-client`.
+
+Implemented metrics include:
+
+| Metric | Purpose |
+|---|---|
+| `gatekeeper_requests_total` | Total incoming requests |
+| `gatekeeper_successful_requests_total` | Successful requests |
+| `gatekeeper_client_errors_total` | Client error responses |
+| `gatekeeper_server_errors_total` | Server error responses |
+| `gatekeeper_rate_limited_requests_total` | Rate-limited requests |
+| `gatekeeper_backend_requests_total` | Requests forwarded to backends |
+| `gatekeeper_request_duration_seconds` | Request duration histogram |
+| `gatekeeper_cache_hits_total` | Cache hit counter |
+| `gatekeeper_cache_misses_total` | Cache miss counter |
+
+The cache-related metrics are defined for future use; caching is not yet integrated into the request flow.
+
+### 9. Grafana Monitoring
+
+Prometheus and Grafana run through Docker.
+
+- Prometheus collects metrics from Gatekeeper.
+- Grafana visualizes the collected metrics.
+- The gateway exposes metrics at `/metrics`.
+
+Dashboard panels created:
+
+- Total Requests
+- Request Duration
+- Client Errors Per Second
+- Server Errors Per Second
+- Backend Requests Per Second
+- p50 / p95 / p99 Request Latency
+- Cache Hits Per Second
+
+Prometheus successfully scraped the gateway and its own metrics endpoint.
+
+---
+
+## Backend Services
+
+Gatekeeper currently routes requests to multiple backend services.
+
+| Service | Port | Purpose |
+|---|---:|---|
+| User Service | 4001 | User-related endpoints |
+| Product Service | 4002 | Product-related endpoints |
+| Payment Service | 4003 | Payment-related endpoints |
+
+Example requests through the gateway:
+
+```http
+GET http://localhost:8000/api/users/101
+GET http://localhost:8000/api/products/getAllProducts
+POST http://localhost:8000/api/payments
 ```
-### 8. Load Balancing
 
-```{=html}
-<!-- Intentionally left for future implementation details, as requested. -->
+---
+
+## Testing and Validation
+
+Testing has been performed using Jest, Postman, curl, and k6.
+
+### Automated Tests
+
+| Test | Result |
+|---|---|
+| Router tests | 6 passed |
+| Proxy integration tests | 2 passed |
+| Total active automated tests | 8 passed |
+
+The integration tests use a temporary mock backend and an injected route configuration. This avoids depending on a separately running backend during the integration test.
+
+**Load-balancer tests:** Round-robin and least-connections test files were present, but their implementation modules were not available. They are excluded from the active test run and are not counted as passing tests. Load balancing is not implemented yet.
+
+### Manual Functional Tests
+
+| Feature | Validation |
+|---|---|
+| Health endpoint | Verified |
+| Route matching | Verified |
+| Path rewriting | Verified |
+| Protected route without token | HTTP 401 |
+| Protected route with valid JWT | HTTP 200 |
+| Public route without token | Verified |
+| Invalid/expired JWT handling | Implemented and tested |
+| Client identity header protection | Verified |
+| Rate limiting | HTTP 429 observed |
+| Circuit breaker | HTTP 502 followed by HTTP 503 observed |
+| Prometheus scraping | Verified |
+| Grafana dashboard | Created and populated |
+
+**Circuit breaker test note:** The observed 502-to-503 behavior is consistent with upstream failures followed by an open circuit. A complete recovery and half-open verification is still pending.
+
+### k6 Performance Benchmark
+
+A local benchmark was run with:
+
+- Virtual users: 20
+- Duration: 30 seconds
+- Rate limiter temporarily increased to 10,000 tokens per interval to avoid rate limiting during this benchmark.
+
+Observed results:
+
+| Metric | Result |
+|---|---:|
+| Total Requests | 82,143 |
+| Throughput | 2,737.60 requests/sec |
+| Average HTTP duration | 7.20 ms |
+| Median HTTP duration | 6.78 ms |
+| Minimum duration | 3.62 ms |
+| Maximum duration | 113.59 ms |
+| p90 duration | 9.45 ms |
+| p95 duration | 10.18 ms |
+| Failed HTTP requests | 0% |
+
+These are results from one local benchmark run, not a production capacity claim or a guaranteed maximum throughput.
+
+---
+
+## Running the Project Locally
+
+### Prerequisites
+
+- Node.js
+- npm
+- Docker (for Prometheus and Grafana)
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/mahi414/gatekeeper-api-gateway.git
+cd gatekeeper-api-gateway
 ```
-## Request Lifecycle
 
-1.  A client sends an HTTP request to Gatekeeper on port `8000`.
-2.  The gateway records the incoming request and starts measuring its
-    duration.
-3.  The router matches the incoming path against the route
-    configuration.
-4.  The middleware pipeline executes, including logging, authorization,
-    and rate limiting.
-5.  If middleware rejects the request, Gatekeeper returns the response
-    without forwarding it.
-6.  Otherwise, the gateway forwards the request to the configured
-    backend.
-7.  The circuit breaker protects the upstream call from repeated
-    failures and excessive waiting.
-8.  The gateway returns the backend response to the client.
-9.  The response status and request duration are recorded as Prometheus
-    metrics.
+### 2. Install dependencies
+
+```bash
+npm install
+```
+
+### 3. Configure environment variables
+
+Create a `.env` file:
+
+```env
+PORT=8000
+JWT_SECRET=your_secure_secret
+```
+
+Use a strong secret and keep `.env` out of version control.
+
+### 4. Start the backend services
+
+Open separate terminals:
+
+```bash
+npm run user
+```
+
+```bash
+npm run product
+```
+
+```bash
+npm run payment
+```
+
+### 5. Start Gatekeeper
+
+```bash
+npm run dev
+```
+
+The gateway runs at:
+
+```text
+http://localhost:8000
+```
+
+### 6. Verify the gateway
+
+Health endpoint:
+
+```bash
+curl http://localhost:8000/health
+```
+
+Metrics endpoint:
+
+```bash
+curl http://localhost:8000/metrics
+```
+
+### 7. Run automated tests
+
+```bash
+npm test
+```
+
+The active Jest test configuration excludes the unfinished load-balancer test files.
+
+---
+
+## Monitoring
+
+Once the monitoring containers are running:
+
+| Service | URL |
+|---|---|
+| Gatekeeper | http://localhost:8000 |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3000 |
+
+Example PromQL queries:
+
+**Total backend requests by service**
+
+```promql
+sum by (backend) (
+  gatekeeper_backend_requests_total
+)
+```
+
+**Average request latency**
+
+```promql
+rate(gatekeeper_request_duration_seconds_sum[1m])
+/
+rate(gatekeeper_request_duration_seconds_count[1m])
+```
+
+**95th percentile request latency by route**
+
+```promql
+histogram_quantile(
+  0.95,
+  sum by (le, route) (
+    rate(gatekeeper_request_duration_seconds_bucket[5m])
+  )
+)
+```
+
+---
 
 ## Project Structure
 
-The following is a high-level view of the project areas discussed during
-implementation. Exact filenames may differ as the project evolves.
-
-``` text
+```text
 gatekeeper/
+│
 ├── src/
+│   ├── config/
+│   │   └── routes.json
 │   ├── middleware/
-│   │   └── implementations/
-│   ├── monitoring/
-│   │   └── metrics.js
+│   │   ├── implementations/
+│   │   │   ├── authorization.js
+│   │   │   └── ratelimiter.js
+│   │   └── ...
+│   ├── proxy/
+│   │   └── forward.js
+│   ├── resilience/
+│   │   └── circuitBreaker.js
 │   ├── router/
-│   ├── server.js
-│   └── ...
+│   │   └── router.js
+│   └── server.js
+│
 ├── services/
 │   ├── user-service.js
 │   ├── product-service.js
 │   └── payment-service.js
-├── monitoring/
-│   └── prometheus.yml
-├── k6/
-│   └── load-test.js
-├── docker-compose.yml
+│
+├── tests/
+│   ├── integration/
+│   │   └── proxy.test.js
+│   ├── router.test.js
+│   ├── rate-limit-test.js
+│   └── ...
+│
+├── bench/
+│   └── results/
+│
+├── package.json
 └── README.md
 ```
 
-## Monitoring and Metrics
+This is a high-level view; additional project files and configurations are omitted.
 
-The gateway exposes a Prometheus metrics endpoint at:
+---
 
-``` text
-GET http://localhost:8000/metrics
-```
+## Future Improvements
 
-Metrics are implemented using `prom-client`.
+### Caching
 
-### Metrics collected
+Planned implementation:
 
-  ------------------------------------------------------------------------------
-  Metric                                     What it measures
-  ------------------------------------------ -----------------------------------
-  `gatekeeper_requests_total`                Total requests received by the
-                                             gateway
+- LRU cache.
+- TTL-based expiration.
+- Cache only eligible public GET requests.
+- Cache hit and miss tracking.
+- Cache invalidation.
 
-  `gatekeeper_successful_requests_total`     Responses with 2xx or 3xx status
-                                             codes
+### Load Balancing
 
-  `gatekeeper_client_errors_total`           Responses with 4xx status codes
+Planned implementation:
 
-  `gatekeeper_server_errors_total`           Responses with 5xx status codes
+- Round-robin load balancing.
+- Least-connections load balancing.
+- Multiple upstream instances.
+- Backend instance health handling.
+- Distribution testing under concurrent traffic.
 
-  `gatekeeper_rate_limited_requests_total`   Requests rejected by rate limiting
+### Additional Improvements
 
-  `gatekeeper_backend_requests_total`        Requests attempted against each
-                                             backend, labelled by backend
+- Complete circuit breaker recovery testing.
+- More extensive integration testing.
+- Gradual load testing with increasing virtual users.
+- Improved deployment and production-readiness checks.
 
-  `gatekeeper_cache_hits_total`              Cache hits counter
+---
 
-  `gatekeeper_cache_misses_total`            Cache misses counter
+## What This Project Demonstrates
 
-  `gatekeeper_request_duration_seconds`      Request-duration histogram,
-                                             labelled by method and route
-  ------------------------------------------------------------------------------
+Gatekeeper explores several important backend engineering concepts:
 
-The request-duration histogram uses buckets:
+- Building an HTTP server without a web framework.
+- Designing a configurable request-routing system.
+- Implementing reverse proxy behavior.
+- Building middleware pipelines.
+- JWT-based authentication and trusted identity propagation.
+- Token-bucket rate limiting.
+- Fault tolerance through circuit breakers.
+- Structured logging and observability.
+- Monitoring with Prometheus and Grafana.
+- Performance testing with k6.
 
-``` text
-0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5 seconds
-```
+## Repository
 
-### Monitoring stack
-
--   **Prometheus** scrapes the gateway metrics every 5 seconds.
--   **Grafana** uses Prometheus as its data source and displays request
-    counts, request rates, backend traffic, errors, cache counters, and
-    latency percentiles.
--   Prometheus and Grafana are run using Docker Compose.
--   The gateway remains a host process in the current setup.
-
-Useful local URLs:
-
-  Component                 URL
-  ------------------------- ---------------------------------
-  Gatekeeper health check   `http://localhost:8000/health`
-  Gatekeeper metrics        `http://localhost:8000/metrics`
-  Prometheus                `http://localhost:9090`
-  Prometheus targets        `http://localhost:9090/targets`
-  Grafana                   `http://localhost:3000`
-
-## Testing and Benchmarking
-
-### 1. Manual API testing
-
-Requests were sent through Gatekeeper using Postman and `curl`, rather
-than calling backend services directly.
-
-The following request types were exercised:
-
-  ------------------------------------------------------------------------
-  Test                                 Expected behavior
-  ------------------------------------ -----------------------------------
-  `GET /api/users/101`                 Request is routed to the user
-                                       service
-
-  `GET /api/products/getAllProducts`   Request is routed to the product
-                                       service
-
-  `POST /api/payments`                 Request is routed to the payment
-                                       service
-
-  `GET /health`                        Gateway health response
-
-  Invalid route                        Gateway returns a not-found
-                                       response
-
-  Protected route without a valid      Gateway rejects the request
-  token                                
-
-  Rate-limited request                 Gateway returns HTTP 429 after the
-                                       configured limit is exceeded
-  ------------------------------------------------------------------------
-
-### 2. Circuit breaker testing
-
-The product service supports a failure mode through its `FAIL_MODE`
-environment variable. This was used to simulate upstream failures and
-exercise the circuit breaker.
-
-Testing included:
-
--   Starting the product service in failure mode.
--   Sending requests through Gatekeeper.
--   Observing upstream failures and circuit-breaker statistics.
--   Checking that the gateway can fail fast when the breaker is open.
--   Checking the recovery/probe behavior through the half-open state.
-
-### 3. Prometheus and Grafana testing
-
--   Verified that the gateway's `/metrics` endpoint returned
-    Prometheus-formatted metrics.
--   Ran Prometheus and Grafana in Docker containers.
--   Verified the Prometheus targets page and confirmed that both the
-    Prometheus self-scrape target and Gatekeeper target were `UP`.
--   Built Grafana panels for total requests, request rates, successful
-    requests, client errors, server errors, backend request rates,
-    p50/p95/p99 latency, and cache hit/miss rates.
--   Generated traffic and observed changes in the Grafana dashboard.
-
-### 4. k6 load testing
-
-k6 was used to generate virtual-user traffic against the gateway.
-
-The initial staged test used:
-
-  Stage           Duration   Target virtual users
-  ----------- ------------ ----------------------
-  Ramp-up       30 seconds                     10
-  Increase      30 seconds                     20
-  Ramp-down     30 seconds                      0
-
-The test exercised the product endpoint. A later mixed-request test was
-prepared to exercise user, product, payment, health-check, and
-invalid-route paths. The payment test uses a POST request and should be
-run only with test data.
-
-Example command:
-
-``` bash
-k6 run k6/load-test.js
-```
-
-k6 output was reviewed for:
-
--   `http_reqs` --- total HTTP requests.
--   `http_req_duration` --- request-duration statistics.
--   `http_req_failed` --- failed-request rate.
--   `iterations` --- completed iterations.
--   `vus_max` --- maximum virtual users.
-
-A further progressive test was prepared with stages targeting 10, 25,
-50, and 100 virtual users. Its results have not yet been recorded.
-
-## Observed Results
-
-During the observed Grafana run, the dashboard showed:
-
-  Observation                    Approximate value / status
-  ------------------------------ -----------------------------------------------
-  Total request counter          Around 2,958 and increasing
-  Product-service request rate   Peak around 2.8 requests/second
-  p50 request latency            Around 2.5 ms
-  p95 request latency            Around 4.8 ms
-  p99 request latency            Around 4.9 ms
-  Client error rate              A visible spike during the invalid-route test
-  Server error rate              No visible 5xx spike in the captured interval
-
-These are approximate readings from one Grafana screenshot during a test
-run, not formal capacity limits or repeatable benchmark claims. The
-client-error spike is consistent with intentionally sending
-invalid-route requests. The progressive 10/25/50/100 virtual-user
-benchmark is still pending.
-
-## Run Locally
-
-### Prerequisites
-
--   Node.js and npm
--   Docker and Docker Compose
--   k6
-
-### 1. Install dependencies
-
-From the project root:
-
-``` bash
-npm install
-```
-
-### 2. Configure environment variables
-
-Create or update `.env` with the values required by the gateway and
-backend services. Keep secrets such as the JWT secret out of source
-control.
-
-### 3. Start backend services
-
-Use the project's npm scripts to start the user, product, and payment
-services in separate terminals.
-
-### 4. Start Gatekeeper
-
-``` bash
-npm run dev
-```
-
-The gateway listens on port `8000`.
-
-### 5. Start Prometheus and Grafana
-
-From the project root:
-
-``` bash
-docker compose up -d
-```
-
-### 6. Verify metrics collection
-
-Open:
-
-``` text
-http://localhost:8000/metrics
-http://localhost:9090/targets
-http://localhost:3000
-```
-
-Confirm that the Gatekeeper Prometheus target is `UP`, then open the
-Grafana dashboard.
-
-### 7. Run a k6 test
-
-``` bash
-k6 run k6/load-test.js
-```
-
-## Future Work
-
--   [ ] Caching
--   [ ] Load balancing
--   [ ] Complete progressive load benchmark at 10, 25, 50, and 100
-    virtual users
--   [ ] Record repeatable benchmark results across multiple runs
--   [ ] Expand monitoring and performance analysis as the gateway
-    evolves
-
-------------------------------------------------------------------------
-
-## Notes
-
--   The project is built without Express; the gateway uses Node.js core
-    HTTP functionality.
--   The current monitoring deployment is hybrid: Gatekeeper runs on the
-    host, while Prometheus and Grafana run in Docker.
--   Performance figures in this README are observations from the
-    captured test dashboard and should not be interpreted as guaranteed
-    throughput or maximum capacity.
+**GitHub:** https://github.com/mahi414/gatekeeper-api-gateway
