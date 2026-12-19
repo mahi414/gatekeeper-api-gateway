@@ -4,7 +4,7 @@ Gatekeeper is a custom API Gateway built from scratch using **Node.js core HTTP 
 
 The project focuses on understanding how API gateways work internally, including request forwarding, middleware execution, backend communication, failure handling, and observability.
 
-> **Project status:** Core gateway functionality, authentication, rate limiting, circuit breaker, and monitoring are implemented. Caching and load balancing are planned extensions.
+> **Project status:** Core gateway functionality, authentication, rate limiting, circuit breaker, load balancing and monitoring are implemented. 
 
 ---
 
@@ -524,16 +524,6 @@ Planned implementation:
 - Cache only eligible public GET requests.
 - Cache hit and miss tracking.
 - Cache invalidation.
-
-### Load Balancing
-
-Planned implementation:
-
-- Round-robin load balancing.
-- Least-connections load balancing.
-- Multiple upstream instances.
-- Backend instance health handling.
-- Distribution testing under concurrent traffic.
 
 ### Additional Improvements
 
